@@ -81,6 +81,15 @@
 - Pull requests are squash-merged only. Merge commits and rebase merges are
   off in the repository settings, because both keep each commit's own author,
   which would let a commit naming Dependabot reach `main`.
+- Automation Auto Merge's Sunday run (02:00 UTC), and any dispatch of it,
+  finishes by merging `main` into each Dependabot pull request that's behind
+  it (`scripts/release/refresh-stale.sh`, which calls
+  `refresh-from-main.sh`; both byte-identical to cctx's and access's copies).
+  Dependabot only rebases when its update conflicts, so a pull request whose
+  checks failed against an older `main` would never run them again. The merge
+  uses GitHub's merge API and `AUTOMATION_AUTOMERGE_TOKEN`, which makes it a
+  netspeedybot commit GitHub has signed and starts Build and Validate on the
+  branch, and `[dependabot skip]` in the message keeps Dependabot managing it.
 - `feat:`, `fix:`, `perf:`, `revert:`, `deps:`, `build:`, `packaging:` and
   `release:` commits cut releases (`scripts/release/next-release.sh` decides);
   `docs:`, `ci:`, `chore:` and `test:` don't. Every release-bearing push to
