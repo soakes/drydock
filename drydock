@@ -121,7 +121,7 @@ set_number() {
 write_default_config() {
     if ! mkdir -p "${CONFIG_FILE%/*}" 2>/dev/null || ! cat >"$CONFIG_FILE" 2>/dev/null <<'EOF'; then
 # drydock settings. Every value below is the default; uncomment a line to
-# change it. See https://github.com/netspeedy/drydock#configuration
+# change it. See https://github.com/soakes/drydock#configuration
 
 # Hours between scheduled prunes.
 # interval_hours=6

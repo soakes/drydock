@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print the Homebrew formula for a release. The publish workflow writes this to
-# netspeedy/homebrew-tap, and check-formula.sh installs it, so CI tests what gets published.
+# soakes/homebrew-tap, and check-formula.sh installs it, so CI tests what gets published.
 #
 # Usage: bash scripts/release/render-formula.sh <url> <sha256>
 set -euo pipefail
@@ -20,7 +20,7 @@ fi
 cat <<EOF
 class Drydock < Formula
   desc "Prunes unused Docker images, build cache and volumes on a schedule"
-  homepage "https://github.com/netspeedy/drydock"
+  homepage "https://github.com/soakes/drydock"
   url "${url}"
   sha256 "${sha256}"
   license "MIT"
