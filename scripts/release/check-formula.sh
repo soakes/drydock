@@ -4,7 +4,7 @@
 # macOS and Homebrew; it installs into, then removes from, this Mac's Homebrew.
 set -euo pipefail
 
-tap="netspeedy/drydock-check"
+tap="soakes/drydock-check"
 formula="${tap}/drydock"
 export HOMEBREW_NO_AUTO_UPDATE=1
 version="0.0.0"

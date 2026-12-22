@@ -7,7 +7,7 @@
   `docker` and `df` commands in a throwaway home directory.
 - The launchd job is defined by the formula's `service do` block, which
   `scripts/release/render-formula.sh` writes. The publish workflow pushes that
-  rendered formula to `netspeedy/homebrew-tap`, and `make formula-check`
+  rendered formula to `soakes/homebrew-tap`, and `make formula-check`
   installs the same output, so change the formula there and nowhere else. It
   refuses to run on a Mac that has drydock installed.
 - Keep the schedule on `run_type :cron` (launchd's `StartCalendarInterval`).
@@ -48,8 +48,7 @@
 
 - `drydock` runs under `/bin/bash`, which is bash 3.2 on macOS. No associative
   arrays, `mapfile`, `${var,,}` or empty-array expansion under `set -u`.
-- shellcheck clean. The script uses 4-space indents; the release scripts,
-  copied from the other netspeedy repos, use 2.
+- shellcheck clean. The script uses 4-space indents; the release scripts use 2.
 - Every Docker call goes through `run_with_timeout`, and its output goes to
   `$RUN_OUT`, not a pipe. launchd never starts a second copy of a running job,
   so one hung call, or a plugin left holding a pipe, would stop every later run.
@@ -63,40 +62,51 @@
 ## Workflow & Security Rules
 
 - This repository is public, so every job runs on GitHub-hosted runners and
-  never touches netspeedy infrastructure.
+  reaches nothing but GitHub.
 - Treat workflow changes as security-sensitive. Keep GitHub Actions permissions
   least-privilege and scoped to the jobs that need them. Pull requests validate
   code and packaging without access to release or publish credentials.
-- Workflows commit and tag as `netspeedybot`
-  (`45371234+netspeedybot@users.noreply.github.com`), and nobody commits or
-  tags as `netspeedybot` by hand.
+- The release, formula and merge-sweep jobs mint a short-lived token from the
+  soakes-automation GitHub App (client ID `Iv23liVA7zbAFiS2iLc2`) with
+  `actions/create-github-app-token`, from the App's private key
+  `SOAKES_AUTOMATION_PRIVATE_KEY` in the `release` Environment, which admits
+  only `main` and `v*` tags. A tag pushed with `GITHUB_TOKEN` wouldn't start the
+  publish workflows. The formula job's token reaches `soakes/homebrew-tap` alone,
+  and the steps still call the token `RELEASE_AUTOMATION_TOKEN` or
+  `AUTOMATION_AUTOMERGE_TOKEN`. Each job that names the Environment first checks
+  the key arrived.
+- Workflows commit and tag as `soakes-automation[bot]`
+  (`372383869+soakes-automation[bot]@users.noreply.github.com`), and nobody
+  mints the App's token outside these workflows.
 - `scripts/release/automated-only.sh` counts a commit as a bot's only when
   GitHub signed it as well as named it: the author email is one it lists,
   GitHub's commits API reports the commit verified, and GitHub's `web-flow`
   committed it, as on a squash merge. Anyone who can push can type a bot's
   email into a commit, so the email alone proves nothing. The script asks
   GitHub through `gh`, so its step needs `GH_TOKEN`, and a commit it gets no
-  answer about counts as a person's. That script is byte-identical to the
-  copies in the other netspeedy release repositories; change them together.
+  answer about counts as a person's. That script is byte-identical to
+  soakes/zquota's copy; change both together.
 - Pull requests are squash-merged only. Merge commits and rebase merges are
   off in the repository settings, because both keep each commit's own author,
   which would let a commit naming Dependabot reach `main`.
 - Automation Auto Merge's Sunday run (02:00 UTC), and any dispatch of it,
   finishes by merging `main` into each Dependabot pull request that's behind
   it (`scripts/release/refresh-stale.sh`, which calls
-  `refresh-from-main.sh`; both byte-identical to cctx's and access's copies).
+  `refresh-from-main.sh`; both byte-identical to soakes/zquota's copies).
   Dependabot only rebases when its update conflicts, so a pull request whose
   checks failed against an older `main` would never run them again. The merge
-  uses GitHub's merge API and `AUTOMATION_AUTOMERGE_TOKEN`, which makes it a
-  netspeedybot commit GitHub has signed and starts Build and Validate on the
-  branch, and `[dependabot skip]` in the message keeps Dependabot managing it.
+  uses GitHub's merge API and the App's token, which makes it a
+  soakes-automation[bot] commit GitHub has signed and starts Build and Validate
+  on the branch, and `[dependabot skip]` in the message keeps Dependabot
+  managing it. The merge and refresh jobs run in the `release` Environment,
+  where the App's key is.
 - `feat:`, `fix:`, `perf:`, `revert:`, `deps:`, `build:`, `packaging:` and
   `release:` commits cut releases (`scripts/release/next-release.sh` decides);
   `docs:`, `ci:`, `chore:` and `test:` don't. Every release-bearing push to
   `main` tags a release candidate. Updates from Dependabot, Renovate and this
   repository's workflows are then promoted to stable on their own; a
   release-bearing change a person merged waits at the candidate until someone
-  runs `Promote Release Candidate`. Only stable tags update the formula in `netspeedy/homebrew-tap`.
+  runs `Promote Release Candidate`. Only stable tags update the formula in `soakes/homebrew-tap`.
 
 ## Testing Expectations
 

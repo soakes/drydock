@@ -85,7 +85,7 @@
   <rect x="48.5" y="38.5" width="33" height="33" rx="8" fill="#0F1218" stroke="#3B4A5F" stroke-width="1.2" />
   <use href="#mark" x="49" y="39" width="32" height="32" />
   <text class="sans" x="94" y="52.5" font-size="15" font-weight="600" fill="#F1F5FA">drydock</text>
-  <text class="sans" x="94" y="69.5" font-size="12" fill="#808D9E">netspeedy · Docker pruning for macOS</text>
+  <text class="sans" x="94" y="69.5" font-size="12" fill="#808D9E">soakes · Docker pruning for macOS</text>
 
   <text class="sans" x="46" y="160" font-size="44" font-weight="800" letter-spacing="-1.3" xml:space="preserve"><tspan fill="url(#titleWhite)">Docker stays </tspan><tspan fill="url(#hl)">lean</tspan><tspan fill="url(#titleWhite)">,</tspan></text>
   <path d="M311.5 172.5q41.6 -6.5 77.3 -1.5" fill="none" stroke="url(#uline)" stroke-width="2.6" stroke-linecap="round" />

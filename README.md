@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/netspeedy/drydock/actions/workflows/build-and-validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/netspeedy/drydock/build-and-validate.yml?branch=main&style=flat-square&label=validate" alt="Validate"></a>
-  <a href="https://github.com/netspeedy/drydock/releases"><img src="https://img.shields.io/github/v/release/netspeedy/drydock?sort=semver&style=flat-square" alt="Release"></a>
-  <a href="https://github.com/netspeedy/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=flat-square&logo=homebrew&logoColor=black" alt="Homebrew tap"></a>
+  <a href="https://github.com/soakes/drydock/actions/workflows/build-and-validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/soakes/drydock/build-and-validate.yml?branch=main&style=flat-square&label=validate" alt="Validate"></a>
+  <a href="https://github.com/soakes/drydock/releases"><img src="https://img.shields.io/github/v/release/soakes/drydock?sort=semver&style=flat-square" alt="Release"></a>
+  <a href="https://github.com/soakes/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=flat-square&logo=homebrew&logoColor=black" alt="Homebrew tap"></a>
   <a href="https://www.apple.com/macos/"><img src="https://img.shields.io/badge/macOS-launchd-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA043?style=flat-square" alt="License"></a>
 </p>
@@ -22,16 +22,16 @@ checks once an hour, and launchd runs a missed check as soon as the Mac wakes, s
 a laptop that spends most of its life asleep still gets pruned. When nothing is
 due, the check exits without touching Docker.
 
-**Quick links:** [Install](#install) · [Try it](#try-it) · [When it prunes](#when-it-prunes) · [What it removes](#what-it-removes) · [Configuration](#configuration) · [Releases](https://github.com/netspeedy/drydock/releases)
+**Quick links:** [Install](#install) · [Try it](#try-it) · [When it prunes](#when-it-prunes) · [What it removes](#what-it-removes) · [Configuration](#configuration) · [Releases](https://github.com/soakes/drydock/releases)
 
 ## Install
 
 ```bash
-brew install netspeedy/tap/drydock
+brew install soakes/tap/drydock
 brew services start drydock
 ```
 
-> Recent Homebrew won't install from a third-party tap until you trust it. If the install is refused, run `brew trust netspeedy/tap` once and try again.
+> Recent Homebrew won't install from a third-party tap until you trust it. If the install is refused, run `brew trust soakes/tap` once and try again.
 
 `brew services start` loads the job for your user, and it runs straight away, so
 the first prune happens then if Docker is running. After `brew upgrade drydock`,
