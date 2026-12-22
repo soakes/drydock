@@ -130,4 +130,4 @@ template: |
 
   - `drydock-$RESOLVED_VERSION.tar.gz`
   - `SHA256SUMS`
-  - Stable releases also update the formula in `netspeedy/homebrew-tap`
+  - Stable releases also update the formula in `soakes/homebrew-tap`

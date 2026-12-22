@@ -12,7 +12,7 @@ else
 fi
 
 tag_name="$(git describe --tags --exact-match "${to_ref}" 2>/dev/null || printf '%s' "${to_ref}")"
-repo_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-netspeedy/drydock}"
+repo_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-soakes/drydock}"
 
 tmpfile="$(mktemp)"
 trap 'rm -f "${tmpfile}"' EXIT
@@ -33,7 +33,7 @@ fi
 
   printf '## Installation\n\n'
   printf '```bash\n'
-  printf 'brew install netspeedy/tap/drydock\n'
+  printf 'brew install soakes/tap/drydock\n'
   printf 'brew services start drydock\n'
   printf '```\n\n'
 

@@ -27,7 +27,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main'
       )
     runs-on: ubuntu-latest
-    # The release Environment holds the release token, and only main and v* tags may use it.
+    # The release Environment holds the App's key, and only main and v* tags may use it.
     environment:
       name: release
       deployment: false
@@ -36,35 +36,17 @@ jobs:
       RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
 
     steps:
-      # Only the Environment holds RELEASE_ENV_PROBE, so an empty one means its secrets aren't arriving.
+      # Only the release Environment holds SOAKES_AUTOMATION_PRIVATE_KEY.
       - name: Check the release Environment's secrets arrive
         env:
-          RELEASE_ENV_PROBE: ${{ secrets.RELEASE_ENV_PROBE }}
+          SOAKES_AUTOMATION_PRIVATE_KEY: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
         run: |
-          if [ -z "${RELEASE_ENV_PROBE}" ]; then
-            echo "::error::RELEASE_ENV_PROBE is empty: this job gets no secrets from the release Environment"
+          if [ -z "${SOAKES_AUTOMATION_PRIVATE_KEY}" ]; then
+            echo "::error::SOAKES_AUTOMATION_PRIVATE_KEY is empty: this job gets no secrets from the release Environment"
             exit 1
           fi
-
-      - name: Check release automation token
-        id: automation
-        env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-        run: |
-          if [ -n "${RELEASE_AUTOMATION_TOKEN}" ]; then
-            echo "enabled=true" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-
-          echo "enabled=false" >> "${GITHUB_OUTPUT}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            echo "RELEASE_AUTOMATION_TOKEN is required to create release tags." >&2
-            exit 1
-          fi
-          echo "Automated release tagging skipped because RELEASE_AUTOMATION_TOKEN is not configured." >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Checkout repository
-        if: steps.automation.outputs.enabled == 'true'
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -72,11 +54,9 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
 
       - name: Fetch tags
-        if: steps.automation.outputs.enabled == 'true'
         run: git fetch --tags --force
 
       - name: Check release head is current
-        if: steps.automation.outputs.enabled == 'true'
         id: current
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -98,7 +78,7 @@ jobs:
             "${RELEASE_SHA}" "${DEFAULT_BRANCH}" "${current_sha}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Skip if release tag already exists on HEAD
-        if: steps.automation.outputs.enabled == 'true' && steps.current.outputs.current == 'true'
+        if: steps.current.outputs.current == 'true'
         id: existing
         run: |
           existing_tag="$(git tag --points-at "${RELEASE_SHA}" --list 'v*' | head -n1 || true)"
@@ -139,13 +119,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release/automated-only.sh "${{ steps.release.outputs.previous_tag }}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
 
+      - name: Mint the soakes-automation token
+        id: app-token
+        if: steps.current.outputs.current == 'true' && steps.existing.outputs.release_required == 'true' && steps.release.outputs.release_required == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Create and push prerelease tag
         if: steps.current.outputs.current == 'true' && steps.existing.outputs.release_required == 'true' && steps.release.outputs.release_required == 'true'
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config user.name "netspeedybot"
-          git config user.email "45371234+netspeedybot@users.noreply.github.com"
+          git config user.name "soakes-automation[bot]"
+          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
           git tag -a "${{ steps.candidate.outputs.candidate_tag }}" -m "Release candidate ${{ steps.candidate.outputs.candidate_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "refs/tags/${{ steps.candidate.outputs.candidate_tag }}"
@@ -160,6 +150,21 @@ jobs:
             "${RELEASE_SHA}" \
             release-assets.yml
 
+      # Installation tokens last an hour, and the wait above can be long, so this one is new.
+      - name: Mint the soakes-automation token
+        id: app-token-stable
+        if: >-
+          steps.current.outputs.current == 'true'
+          && steps.existing.outputs.release_required == 'true'
+          && steps.release.outputs.release_required == 'true'
+          && steps.authors.outputs.automated_only == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Create and push stable tag
         if: >-
           steps.current.outputs.current == 'true'
@@ -167,10 +172,10 @@ jobs:
           && steps.release.outputs.release_required == 'true'
           && steps.authors.outputs.automated_only == 'true'
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token-stable.outputs.token }}
         run: |
-          git config user.name "netspeedybot"
-          git config user.email "45371234+netspeedybot@users.noreply.github.com"
+          git config user.name "soakes-automation[bot]"
+          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
           git tag -a "${{ steps.candidate.outputs.stable_tag }}" -m "Release ${{ steps.candidate.outputs.stable_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "refs/tags/${{ steps.candidate.outputs.stable_tag }}"
@@ -191,7 +196,6 @@ jobs:
             publish-homebrew-formula.yml
 
       - name: Write workflow summary
-        if: steps.automation.outputs.enabled == 'true'
         run: |
           if [ "${{ steps.current.outputs.current }}" = "false" ]; then
             exit 0
