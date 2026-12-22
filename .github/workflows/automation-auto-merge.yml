@@ -37,6 +37,10 @@ jobs:
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       )
     runs-on: ubuntu-latest
+    # The release Environment holds the App's key; this job runs on main, which it admits.
+    environment:
+      name: release
+      deployment: false
 
     steps:
       - name: Checkout repository
@@ -126,11 +130,23 @@ jobs:
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Mint the soakes-automation token
+        id: app-token
+        if: steps.candidates.outputs.count != '0'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-actions: read
+
       - name: Review and merge eligible pull requests
         if: steps.candidates.outputs.count != '0'
         env:
           DEFAULT_GH_TOKEN: ${{ github.token }}
-          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          AUTOMATION_AUTOMERGE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CANDIDATE_PRS: ${{ steps.candidates.outputs.prs }}
@@ -158,28 +174,6 @@ jobs:
                 reviewDecision
                 author {
                   login
-                }
-                commits(last: 1) {
-                  nodes {
-                    commit {
-                      statusCheckRollup {
-                        contexts(first: 100) {
-                          nodes {
-                            __typename
-                            ... on CheckRun {
-                              name
-                              status
-                              conclusion
-                            }
-                            ... on StatusContext {
-                              context
-                              state
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
                 }
               }
             }
@@ -535,6 +529,9 @@ jobs:
       github.event_name != 'workflow_run' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read
       pull-requests: read
@@ -546,9 +543,19 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      - name: Mint the soakes-automation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
       - name: Merge main into Dependabot pull requests that are behind it
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTOMATION_AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
+          AUTOMATION_AUTOMERGE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
-        run: bash scripts/release/refresh-stale.sh
+        run: bash scripts/refresh-stale.sh
