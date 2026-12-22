@@ -20,19 +20,19 @@ jobs:
   promote:
     name: Promote RC to Stable
     runs-on: ubuntu-latest
-    # The release Environment holds the release token, and only main and v* tags may use it.
+    # The release Environment holds the App's key, and only main and v* tags may use it.
     environment:
       name: release
       deployment: false
 
     steps:
-      # Only the Environment holds RELEASE_ENV_PROBE, so an empty one means its secrets aren't arriving.
+      # Only the release Environment holds SOAKES_AUTOMATION_PRIVATE_KEY.
       - name: Check the release Environment's secrets arrive
         env:
-          RELEASE_ENV_PROBE: ${{ secrets.RELEASE_ENV_PROBE }}
+          SOAKES_AUTOMATION_PRIVATE_KEY: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
         run: |
-          if [ -z "${RELEASE_ENV_PROBE}" ]; then
-            echo "::error::RELEASE_ENV_PROBE is empty: this job gets no secrets from the release Environment"
+          if [ -z "${SOAKES_AUTOMATION_PRIVATE_KEY}" ]; then
+            echo "::error::SOAKES_AUTOMATION_PRIVATE_KEY is empty: this job gets no secrets from the release Environment"
             exit 1
           fi
 
@@ -77,9 +77,18 @@ jobs:
             echo "release_sha=${release_sha}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Mint the soakes-automation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Create and push stable tag
         env:
-          RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
 
@@ -90,8 +99,8 @@ jobs:
             exit 1
           fi
 
-          git config user.name "netspeedybot"
-          git config user.email "45371234+netspeedybot@users.noreply.github.com"
+          git config user.name "soakes-automation[bot]"
+          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
           git tag -a "${{ steps.promote.outputs.stable_tag }}" "${{ steps.promote.outputs.release_sha }}" \
             -m "Promote ${{ steps.promote.outputs.prerelease_tag }} to ${{ steps.promote.outputs.stable_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
