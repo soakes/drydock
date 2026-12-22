@@ -44,8 +44,9 @@ Usage: drydock [--force | status]
 
 Prunes unused Docker images, containers, networks, volumes and build cache
 once a prune is due: every interval_hours since the last one, or sooner when
-the Mac or Docker Desktop's disk image runs low. `brew services start drydock`
-runs it every hour; when nothing is due it exits without doing anything.
+the Mac or Docker Desktop's disk image runs low. `brew services start
+soakes/tap/drydock` runs it every hour; when nothing is due it exits without
+doing anything.
 
 Options:
   --force     prune now, whatever the schedule
@@ -451,7 +452,7 @@ service_state() {
     local label info
     label="$(launchctl list 2>/dev/null | awk '$3 ~ /drydock$/ { print $3; exit }')"
     if [ -z "$label" ]; then
-        printf 'not loaded (start it with brew services start drydock)'
+        printf 'not loaded (start it with brew services start soakes/tap/drydock)'
         return
     fi
     info="$(launchctl print "gui/$(id -u)/$label" 2>/dev/null)"

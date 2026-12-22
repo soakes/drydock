@@ -28,14 +28,14 @@ due, the check exits without touching Docker.
 
 ```bash
 brew install soakes/tap/drydock
-brew services start drydock
+brew services start soakes/tap/drydock
 ```
 
 > Recent Homebrew won't install from a third-party tap until you trust it. If the install is refused, run `brew trust soakes/tap` once and try again.
 
 `brew services start` loads the job for your user, and it runs straight away, so
-the first prune happens then if Docker is running. After `brew upgrade drydock`,
-run `brew services restart drydock` so launchd picks up any change to the job
+the first prune happens then if Docker is running. After `brew upgrade soakes/tap/drydock`,
+run `brew services restart soakes/tap/drydock` so launchd picks up any change to the job
 itself; the restart only runs a check, which prunes if one is due.
 
 ## Try it
@@ -165,8 +165,8 @@ Delete that folder to make the next check prune.
 ## Stop or remove
 
 ```bash
-brew services stop drydock
-brew uninstall drydock
+brew services stop soakes/tap/drydock
+brew uninstall soakes/tap/drydock
 ```
 
 ## Development
