@@ -119,7 +119,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release/automated-only.sh "${{ steps.release.outputs.previous_tag }}" "${RELEASE_SHA}" >> "${GITHUB_OUTPUT}"
 
-      - name: Mint the soakes-automation token
+      - name: Mint the App token
         id: app-token
         if: steps.current.outputs.current == 'true' && steps.existing.outputs.release_required == 'true' && steps.release.outputs.release_required == 'true'
         uses: actions/create-github-app-token@v3
@@ -134,8 +134,8 @@ jobs:
         env:
           RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config user.name "soakes-automation[bot]"
-          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
+          git config user.name "soakes[bot]"
+          git config user.email "372383869+soakes[bot]@users.noreply.github.com"
           git tag -a "${{ steps.candidate.outputs.candidate_tag }}" -m "Release candidate ${{ steps.candidate.outputs.candidate_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "refs/tags/${{ steps.candidate.outputs.candidate_tag }}"
@@ -151,7 +151,7 @@ jobs:
             release-assets.yml
 
       # Installation tokens last an hour, and the wait above can be long, so this one is new.
-      - name: Mint the soakes-automation token
+      - name: Mint the App token
         id: app-token-stable
         if: >-
           steps.current.outputs.current == 'true'
@@ -174,8 +174,8 @@ jobs:
         env:
           RELEASE_AUTOMATION_TOKEN: ${{ steps.app-token-stable.outputs.token }}
         run: |
-          git config user.name "soakes-automation[bot]"
-          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
+          git config user.name "soakes[bot]"
+          git config user.email "372383869+soakes[bot]@users.noreply.github.com"
           git tag -a "${{ steps.candidate.outputs.stable_tag }}" -m "Release ${{ steps.candidate.outputs.stable_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "refs/tags/${{ steps.candidate.outputs.stable_tag }}"
