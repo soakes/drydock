@@ -108,6 +108,11 @@
   release-bearing change a person merged waits at the candidate until someone
   runs `Promote Release Candidate`. Only stable tags update the formula in `soakes/homebrew-tap`.
 
+- GitHub sometimes can't place the macOS job on an arm64 runner ("was not acquired by Runner"). Retry macOS
+  Placement re-runs the failed jobs of that Build and Validate run through the App, so the workflows
+  that follow it still start, up to three times, and fails loudly after that. It never re-runs a job that
+  failed or was cancelled for any other reason. The App needs Actions write for it.
+
 ## Testing Expectations
 
 - For changes to `drydock`: `make lint` and `make test`. Add a test when the
