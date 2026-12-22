@@ -5,8 +5,8 @@
 # ///
 """Build the animated README hero, assets/drydock-readme-hero.svg.
 
-The banner follows the soakes/cv README hero, like the other netspeedy ones: the drydock mark, a
-two-line headline, a short body and a meta row on the left, and a generated scene on the right.
+The banner follows the soakes/cv README hero: the drydock mark, a two-line headline, a short
+body and a meta row on the left, and a generated scene on the right.
 
 The same script draws the social cards and, when the repo has a website, the docs site's mark
 and icons: website/src/assets/mark.svg for the header, and favicon.svg, apple-touch-icon.png and
@@ -46,8 +46,7 @@ OUTPUT = ROOT / "assets" / "drydock-readme-hero.svg"
 # assets.netspeedy.io's Cloudflare zone turns away urllib's default user agent.
 USER_AGENT = "netspeedy-readme-hero"
 
-# The same blue, cyan and amber and the same inks as the other netspeedy banners, so they read
-# as one family.
+# The same blue, cyan and amber and the same inks as the soakes/cv hero.
 BG = "#060B13"
 INK = "#F1F5FA"
 INK_2 = "#B5C0CD"
@@ -388,7 +387,7 @@ def lockup() -> list[str]:
         f'  <text class="sans" x="94" y="52.5" font-size="15" font-weight="600" '
         f'fill="{INK}">drydock</text>',
         f'  <text class="sans" x="94" y="69.5" font-size="12" fill="{INK_3}">'
-        "netspeedy · Docker pruning for macOS</text>",
+        "soakes · Docker pruning for macOS</text>",
     ]
 
 
@@ -855,7 +854,7 @@ def build_social_svg(hero: str, width: int, height: int) -> str:
             "fill": "#808D9E",
         },
     )
-    footer.text = f"github.com/netspeedy/{REPO}"
+    footer.text = f"github.com/soakes/{REPO}"
     return ET.tostring(card, encoding="unicode") + "\n"
 
 
