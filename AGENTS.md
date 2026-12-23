@@ -67,7 +67,7 @@
   least-privilege and scoped to the jobs that need them. Pull requests validate
   code and packaging without access to release or publish credentials.
 - The release, formula and merge-sweep jobs mint a short-lived token from the
-  soakes-automation GitHub App (client ID `Iv23liVA7zbAFiS2iLc2`) with
+  soakes GitHub App (client ID `Iv23liVA7zbAFiS2iLc2`) with
   `actions/create-github-app-token`, from the App's private key
   `SOAKES_AUTOMATION_PRIVATE_KEY` in the `release` Environment, which admits
   only `main` and `v*` tags. A tag pushed with `GITHUB_TOKEN` wouldn't start the
@@ -75,8 +75,8 @@
   and the steps still call the token `RELEASE_AUTOMATION_TOKEN` or
   `AUTOMATION_AUTOMERGE_TOKEN`. Each job that names the Environment first checks
   the key arrived.
-- Workflows commit and tag as `soakes-automation[bot]`
-  (`372383869+soakes-automation[bot]@users.noreply.github.com`), and nobody
+- Workflows commit and tag as `soakes[bot]`
+  (`372383869+soakes[bot]@users.noreply.github.com`), and nobody
   mints the App's token outside these workflows.
 - `scripts/release/automated-only.sh` counts a commit as a bot's only when
   GitHub signed it as well as named it: the author email is one it lists,
@@ -96,7 +96,7 @@
   Dependabot only rebases when its update conflicts, so a pull request whose
   checks failed against an older `main` would never run them again. The merge
   uses GitHub's merge API and the App's token, which makes it a
-  soakes-automation[bot] commit GitHub has signed and starts Build and Validate
+  soakes[bot] commit GitHub has signed and starts Build and Validate
   on the branch, and `[dependabot skip]` in the message keeps Dependabot
   managing it. The merge and refresh jobs run in the `release` Environment,
   where the App's key is.
