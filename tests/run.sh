@@ -133,7 +133,7 @@ test_not_due_makes_no_docker_call() {
     expect_rc 0
     expect_no_docker
     expect_line INFO prune "Run started" "trigger=manual version=dev"
-    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=not-due next_prune=[0-9T:-]+Z free_gb=500"
+    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=not-due next_prune=[0-9T:-]+Z free=500GiB"
 }
 
 test_log_levels() {
@@ -146,7 +146,7 @@ test_log_levels() {
     run --force
     expect_line DEBUG docker "Engine found" "endpoint=unix://"
     expect_line DEBUG prune "Step started" 'command="docker system prune --all --force"'
-    expect_line INFO prune "Run finished" "system=1.5GB system_removed="
+    expect_line INFO prune "Run finished" "system_reclaimed=1.4GiB volume_reclaimed=190.7MiB containers=1 "
 
     config "log_level=loud"
     run
@@ -217,7 +217,7 @@ test_first_run_prunes() {
     run
     expect_rc 0
     expect_pruned
-    expect_line INFO prune "Run finished" 'result=success trigger=manual reason=interval system=1.5GB system_removed="1 container, 1 network, 2 cache objects" volumes=200MB volumes_removed="1 volume" builders=.* next_prune=[0-9T:-]+Z duration=[0-9]+s$'
+    expect_line INFO prune "Run finished" 'result=success trigger=manual reason=interval system_reclaimed=1.4GiB volume_reclaimed=190.7MiB containers=1 networks=1 cache_objects=2 volumes=1 builders=[^ ]+ free_before=500GiB free=500GiB next_prune=[0-9T:-]+Z duration=[0-9]+s$'
 }
 
 test_interval_elapsed_prunes() {
@@ -247,7 +247,7 @@ test_low_disk_prunes_then_waits_two_hours() {
     expect_rc 0
     expect_pruned
     expect_line INFO prune "Run finished" "reason=low-disk "
-    expect_line WARN disk "Still low on space" "free_gb=10 min_free_gb=20"
+    expect_line WARN disk "Still low on space" "free=10GiB min_free=20GiB"
     expect_fresh last-disk-prune
 
     : >"$CALLS"
@@ -335,7 +335,7 @@ test_failed_prune_still_stamps() {
     expect_rc 1
     expect_line ERROR prune "Step failed" 'step="system prune" error="exit status 1"'
     expect_line ERROR docker "Error response from daemon: a prune operation is already running"
-    expect_line INFO prune "Run finished" "result=failed .*system=failed volumes=200MB"
+    expect_line INFO prune "Run finished" "result=failed .*system_reclaimed=failed volume_reclaimed=190.7MiB volumes=1 builders="
     expect_call "volume prune --all --force"
     expect_fresh last-prune
 }
@@ -361,7 +361,7 @@ EOF
     expect_rc 0
     expect_call "buildx prune --all --force --builder local-running"
     [ "$(grep -c '^buildx prune' "$CALLS")" -eq 1 ] || fail "pruned a builder it shouldn't have"
-    expect_out "builders=local-running:300MB"
+    expect_out "builders=local-running:286.1MiB"
 
     touch "$T/stub/fail-builder"
     stamp last-prune $((7 * 3600))

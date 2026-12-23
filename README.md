@@ -56,7 +56,7 @@ free space:  708 GB
 Docker.raw:  10% full
 config:      ~/.config/drydock/config
 log:         /opt/homebrew/var/log/drydock.log (334 bytes, log_level normal)
-last entry:  2026-12-02T20:37:15Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system=6.42GB system_removed="2 containers, 1 network, 3 cache objects" volumes=412MB volumes_removed="1 volume" builders=none free_gb=708->708 docker_raw=10%->10% next_prune=2026-12-03T02:37:14Z duration=1s
+last entry:  2026-12-02T20:37:15Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system_reclaimed=6.0GiB volume_reclaimed=392.9MiB containers=2 networks=1 cache_objects=3 volumes=1 builders=none free_before=708GiB free=708GiB docker_raw_before=10% docker_raw=10% next_prune=2026-12-03T02:37:14Z duration=1s
 ```
 
 `drydock --force` prunes there and then, whatever the schedule.
@@ -151,13 +151,13 @@ is `success`, `failed` or `skipped`, and `trigger` says what started the run:
 
 ```text
 2026-12-03T00:00:01Z INFO  prune      Run started | trigger=launchd version=0.1.2
-2026-12-03T00:00:05Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system=1.2GB system_removed="3 containers, 1 network, 40 cache objects" volumes=0B builders=none free_gb=702->704 docker_raw=31%->12% next_prune=2026-12-03T06:00:01Z duration=4s
+2026-12-03T00:00:05Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system_reclaimed=1.1GiB volume_reclaimed=0B containers=3 networks=1 cache_objects=40 volumes=0 builders=none free_before=702GiB free=704GiB docker_raw_before=31% docker_raw=12% next_prune=2026-12-03T06:00:01Z duration=4s
 2026-12-03T01:00:00Z INFO  prune      Run started | trigger=launchd version=0.1.2
-2026-12-03T01:00:00Z INFO  prune      Run finished | result=skipped trigger=launchd reason=not-due next_prune=2026-12-03T06:00:01Z free_gb=704 docker_raw=12% duration=0s
+2026-12-03T01:00:00Z INFO  prune      Run finished | result=skipped trigger=launchd reason=not-due next_prune=2026-12-03T06:00:01Z free=704GiB docker_raw=12% duration=0s
 2026-12-03T09:14:51Z INFO  prune      Run started | trigger=manual version=0.1.2
 2026-12-03T09:14:52Z ERROR prune      Step failed | step="system prune" error="exit status 1"
 2026-12-03T09:14:52Z ERROR docker     Error response from daemon: a prune operation is already running
-2026-12-03T09:14:53Z INFO  prune      Run finished | result=failed trigger=manual reason=forced,interval system=failed volumes=0B builders=none free_gb=704->704 docker_raw=12%->12% next_prune=2026-12-03T15:14:51Z duration=2s
+2026-12-03T09:14:53Z INFO  prune      Run finished | result=failed trigger=manual reason=forced,interval system_reclaimed=failed volume_reclaimed=0B volumes=0 builders=none free_before=704GiB free=704GiB docker_raw_before=12% docker_raw=12% next_prune=2026-12-03T15:14:51Z duration=2s
 ```
 
 At the default `log_level`, every hourly check logs its start and end, so a log

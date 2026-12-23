@@ -301,6 +301,23 @@ free_gb() {
     df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { printf "%d\n", $4 / 1048576 }'
 }
 
+# Log field values with their units, or unknown.
+gib() { if [ -n "$1" ]; then printf '%sGiB' "$1"; else printf 'unknown'; fi; }
+pct() { if [ -n "$1" ]; then printf '%s%%' "$1"; else printf 'unknown'; fi; }
+
+# Seconds as a Go-style duration, such as 41s, 5m29s or 20h25m.
+span() {
+    if [ "$1" -ge 3600 ]; then
+        printf '%dh' $(($1 / 3600))
+        [ $(($1 % 3600 / 60)) -eq 0 ] || printf '%dm' $(($1 % 3600 / 60))
+    elif [ "$1" -ge 60 ]; then
+        printf '%dm' $(($1 / 60))
+        [ $(($1 % 60)) -eq 0 ] || printf '%ds' $(($1 % 60))
+    else
+        printf '%ds' "$1"
+    fi
+}
+
 # Docker.raw is sparse: du gives the space it really uses, stat the size it can grow to.
 docker_disk_percent() {
     local size kb
@@ -346,7 +363,7 @@ run_with_timeout() {
 
 describe_failure() {
     case "$1" in
-        137 | 143) printf 'timed out after %s seconds' "$2" ;;
+        137 | 143) printf 'timed out after %s' "$(span "$2")" ;;
         *) printf 'exit status %s' "$1" ;;
     esac
 }
@@ -403,35 +420,46 @@ is_desktop_endpoint() {
     esac
 }
 
+# Docker reports the space a prune freed in decimal units (1.5GB); the log
+# gives it in binary ones (1.4GiB).
 reclaimed() {
     printf '%s\n' "$1" | awk '
         /^Total reclaimed space:/ || /^Total:/ { value = $NF }
-        END { print (value == "" ? "0B" : value) }'
-}
-
-# What a prune listed as deleted, from Docker's section headings. Images are
-# left out: Docker lists their layers too, so a count would mislead.
-removed() {
-    printf '%s\n' "$1" | awk '
-        /^Deleted Containers:/ { kind = "container"; next }
-        /^Deleted Networks:/ { kind = "network"; next }
-        /^Deleted Volumes:/ { kind = "volume"; next }
-        /^Deleted build cache objects:/ { kind = "cache object"; next }
-        /^[A-Z]/ || /^$/ { kind = ""; next }
-        kind != "" { count[kind]++ }
         END {
-            split("container,network,volume,cache object", kinds, ",")
-            for (i = 1; i <= 4; i++) {
-                n = count[kinds[i]]
-                if (n) out = out (out == "" ? "" : ", ") n " " kinds[i] (n == 1 ? "" : "s")
-            }
-            print out
+            if (value == "") value = "0B"
+            unit = value
+            sub(/^[0-9.]+/, "", unit)
+            split("B kB KB MB GB TB PB", names, " ")
+            split("1 1e3 1e3 1e6 1e9 1e12 1e15", factors, " ")
+            for (i = 1; i <= 7; i++) if (names[i] == unit) bytes = (value + 0) * factors[i]
+            if (bytes == "") { print value; exit }
+            split("B KiB MiB GiB TiB PiB", iec, " ")
+            for (i = 1; bytes >= 1024 && i < 6; i++) bytes /= 1024
+            printf(i == 1 ? "%d%s\n" : "%.1f%s\n", bytes, iec[i])
         }'
 }
 
-# "<reclaimed>|<what was removed>", split by the caller into two fields.
+# How many of each kind a prune listed as deleted, from Docker's section
+# headings, as key=value words for the kinds given. Images are left out: Docker
+# lists their layers too, so a count would mislead.
+removed() {
+    printf '%s\n' "$1" | awk -v kinds="$2" '
+        /^Deleted Containers:/ { kind = "containers"; next }
+        /^Deleted Networks:/ { kind = "networks"; next }
+        /^Deleted Volumes:/ { kind = "volumes"; next }
+        /^Deleted build cache objects:/ { kind = "cache_objects"; next }
+        /^[A-Z]/ || /^$/ { kind = ""; next }
+        kind != "" { count[kind]++ }
+        END {
+            n = split(kinds, wanted, " ")
+            for (i = 1; i <= n; i++) printf "%s%s=%d", (i > 1 ? " " : ""), wanted[i], count[wanted[i]]
+            print ""
+        }'
+}
+
+# "<reclaimed>|<counts>", split by the caller.
 prune_summary() {
-    printf '%s|%s' "$(reclaimed "$1")" "$(removed "$1")"
+    printf '%s|%s' "$(reclaimed "$1")" "$(removed "$1" "$2")"
 }
 
 is_local_endpoint() {
@@ -493,12 +521,12 @@ EOF
 
 # Leaves its prune_summary, or "failed|", in STEP_SUMMARY.
 prune_step() {
-    local label="$1" rc=0
-    shift
+    local label="$1" kinds="$2" rc=0
+    shift 2
     debug prune "Step started" "step=$label" "command=docker $*"
     run_with_timeout 1800 "$DOCKER" "$@" || rc=$?
     if [ "$rc" -eq 0 ]; then
-        STEP_SUMMARY="$(prune_summary "$(cat "$RUN_OUT")")"
+        STEP_SUMMARY="$(prune_summary "$(cat "$RUN_OUT")" "$kinds")"
         return 0
     fi
     error prune "Step failed" "step=$label" "error=$(describe_failure "$rc" 1800)"
@@ -553,7 +581,7 @@ previous_version() {
 run_finished() {
     local how="$1" result="$2"
     shift 2
-    "$how" prune "Run finished" "result=$result" "trigger=$SOURCE" "$@" "duration=$(($(date +%s) - RUN_STARTED))s"
+    "$how" prune "Run finished" "result=$result" "trigger=$SOURCE" "$@" "duration=$(span $(($(date +%s) - RUN_STARTED)))"
 }
 
 # A due prune that can't go ahead. A scheduled run logs why at the level given and
@@ -668,7 +696,7 @@ main() {
     fi
     reasons="$reasons${reasons:+${disk_reasons:+,}}$disk_reasons"
     if [ -z "$reasons" ] && [ "$full_image" -eq 0 ]; then
-        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free_gb=${free:-?}" \
+        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free=$(gib "$free")" \
             ${percent:+"docker_raw=$percent%"}
         return 0
     fi
@@ -710,7 +738,7 @@ main() {
         fi
     fi
     if [ -z "$reasons" ]; then
-        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free_gb=${free:-?}"
+        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free=$(gib "$free")"
         return 0
     fi
 
@@ -720,9 +748,9 @@ main() {
     fi
 
     local rc=0 system volumes free_after percent_after result=success
-    prune_step "system prune" system prune --all --force || rc=1
+    prune_step "system prune" "containers networks cache_objects" system prune --all --force || rc=1
     system="$STEP_SUMMARY"
-    prune_step "volume prune" volume prune --all --force || rc=1
+    prune_step "volume prune" volumes volume prune --all --force || rc=1
     volumes="$STEP_SUMMARY"
     prune_builders
 
@@ -734,18 +762,20 @@ main() {
     free_after="$(free_gb)"
     percent_after="$(docker_disk_percent)" || percent_after=""
     if [ "$low_disk" -eq 1 ] && [ -n "$free_after" ] && [ "$free_after" -lt "$min_free_gb" ]; then
-        warn disk "Still low on space" "free_gb=$free_after" "min_free_gb=$min_free_gb"
+        warn disk "Still low on space" "free=$(gib "$free_after")" "min_free=$(gib "$min_free_gb")"
     fi
     if [ "$full_image" -eq 1 ] && [ -n "$percent_after" ] && [ "$percent_after" -gt "$max_docker_disk_percent" ]; then
-        warn disk "Disk image still full" "docker_raw=$percent_after%" "max_docker_disk_percent=$max_docker_disk_percent"
+        warn disk "Disk image still full" "docker_raw=$percent_after%" "max_docker_raw=$max_docker_disk_percent%"
     fi
     [ "$rc" -eq 0 ] || result=failed
-    local system_removed="${system#*|}" volumes_removed="${volumes#*|}"
+    local system_counts="${system#*|}" volume_counts="${volumes#*|}"
+    # The counts are key=value words, one field each.
+    # shellcheck disable=SC2086
     run_finished info "$result" "reason=$reasons" \
-        "system=${system%%|*}" ${system_removed:+"system_removed=$system_removed"} \
-        "volumes=${volumes%%|*}" ${volumes_removed:+"volumes_removed=$volumes_removed"} \
-        "builders=$BUILDERS_SUMMARY" "free_gb=${free:-?}->${free_after:-?}" \
-        ${percent:+"docker_raw=$percent%->${percent_after:-?}%"} "next_prune=$(next_field "$now")"
+        "system_reclaimed=${system%%|*}" "volume_reclaimed=${volumes%%|*}" $system_counts $volume_counts \
+        "builders=$BUILDERS_SUMMARY" "free_before=$(gib "$free")" "free=$(gib "$free_after")" \
+        ${percent:+"docker_raw_before=$percent%"} ${percent:+"docker_raw=$(pct "$percent_after")"} \
+        "next_prune=$(next_field "$now")"
     return "$rc"
 }
 
