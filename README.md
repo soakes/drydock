@@ -56,7 +56,7 @@ free space:  708 GB
 Docker.raw:  10% full
 config:      ~/.config/drydock/config
 log:         /opt/homebrew/var/log/drydock.log (334 bytes, log_level normal)
-last entry:  2026-12-02T20:37:15+0000 INFO  launchd prune  reason=interval duration=0s system=6.42GB system_removed="2 containers, 1 network, 3 cache objects" volumes=412MB volumes_removed="1 volume" builders=none free_gb=708->708 docker_raw=10%->10% next_prune=2026-12-03T02:37:15+0000
+last entry:  2026-12-02T20:37:15Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system=6.42GB system_removed="2 containers, 1 network, 3 cache objects" volumes=412MB volumes_removed="1 volume" builders=none free_gb=708->708 docker_raw=10%->10% next_prune=2026-12-03T02:37:14Z duration=1s
 ```
 
 `drydock --force` prunes there and then, whatever the schedule.
@@ -72,9 +72,11 @@ through the hour. Each time, it prunes if any of these is true:
 
 The two disk checks prune at most once every two hours, so a Mac that's full of
 something other than Docker isn't pruned every hour. If a prune doesn't clear the
-condition, the log says so. The disk image check only applies to Docker Desktop;
-on Colima, OrbStack or anything else it's ignored, even if an old Docker.raw is
-still on disk.
+condition, the log says so. If the Mac stays short of space, something other than
+Docker is filling it; a disk image that stays full may just need time, since
+Docker Desktop can be slow to hand freed space back. The disk image check only
+applies to Docker Desktop; on Colima, OrbStack or anything else it's ignored, even
+if an old Docker.raw is still on disk.
 
 The schedule counts from the last prune, not from the clock, which is what makes
 sleep harmless. A Mac that was asleep or switched off for a day prunes at the first
@@ -124,10 +126,11 @@ log_level=normal
 
 The values above are the defaults. Set `min_free_gb` or `max_docker_disk_percent`
 to 0 to turn that check off. `log_level` is `quiet` (prunes and warnings only),
-`normal` (also a line for every hourly check) or `debug` (also each step of a
-prune: the Docker endpoint, every command and each builder it skips). `docker_disk` only needs changing if you've moved
-Docker Desktop's disk image. A value that doesn't parse is reported in the log and
-the default is used, so a typo never stops pruning.
+`normal` (also the start and end of every hourly check) or `debug` (also each step
+of a prune: the Docker endpoint, every command and each builder it skips).
+`docker_disk` only needs changing if you've moved Docker Desktop's disk image. A
+value that doesn't parse is reported in the log and the default is used, so a typo
+never stops pruning.
 
 drydock finds the Docker socket itself, because launchd doesn't pass on your
 shell's `DOCKER_HOST`. It uses the Docker CLI's current context, and falls back to
@@ -139,25 +142,34 @@ nothing.
 ## Logs and state
 
 Everything goes to `$(brew --prefix)/var/log/drydock.log`, one line per event:
-an ISO 8601 timestamp, the level (`DEBUG`, `INFO`, `WARN` or `ERROR`), what started
-the run (`launchd` for the scheduled job, `manual` when you run `drydock`
-yourself), the event, then `key=value` fields, quoted when a value has spaces:
+the time in UTC, the level (`DEBUG`, `INFO`, `WARN` or `ERROR`), the part of
+drydock that logged it (`prune`, `docker`, `disk`, `buildx` or `config`), the
+event, then `key=value` fields after a `|`, quoted when a value has spaces. Each
+run starts with `Run started` and ends with one `Run finished` line. Its `result`
+is `success`, `failed` or `skipped`, and `trigger` says what started the run:
+`launchd` for the scheduled job, `manual` when you run `drydock` yourself.
 
 ```text
-2026-12-03T00:00:01+0000 INFO  launchd prune  reason=interval duration=4s system=1.2GB system_removed="3 containers, 1 network, 40 cache objects" volumes=0B builders=none free_gb=702->704 docker_raw=31%->12% next_prune=2026-12-03T06:00:01+0000
-2026-12-03T01:00:00+0000 INFO  launchd check  result=nothing-due next_prune=2026-12-03T06:00:01+0000 free_gb=704 docker_raw=12%
-2026-12-03T02:00:00+0000 INFO  launchd skip   reason=low-disk msg="Docker isn't running; will retry next hour"
-2026-12-03T09:14:52+0000 ERROR manual  prune  step="system prune" msg="exit status 1"
-    Error response from daemon: a prune operation is already running
+2026-12-03T00:00:01Z INFO  prune      Run started | trigger=launchd version=0.1.2
+2026-12-03T00:00:05Z INFO  prune      Run finished | result=success trigger=launchd reason=interval system=1.2GB system_removed="3 containers, 1 network, 40 cache objects" volumes=0B builders=none free_gb=702->704 docker_raw=31%->12% next_prune=2026-12-03T06:00:01Z duration=4s
+2026-12-03T01:00:00Z INFO  prune      Run started | trigger=launchd version=0.1.2
+2026-12-03T01:00:00Z INFO  prune      Run finished | result=skipped trigger=launchd reason=not-due next_prune=2026-12-03T06:00:01Z free_gb=704 docker_raw=12% duration=0s
+2026-12-03T09:14:51Z INFO  prune      Run started | trigger=manual version=0.1.2
+2026-12-03T09:14:52Z ERROR prune      Step failed | step="system prune" error="exit status 1"
+2026-12-03T09:14:52Z ERROR docker     Error response from daemon: a prune operation is already running
+2026-12-03T09:14:53Z INFO  prune      Run finished | result=failed trigger=manual reason=forced,interval system=failed volumes=0B builders=none free_gb=704->704 docker_raw=12%->12% next_prune=2026-12-03T15:14:51Z duration=2s
 ```
 
-At the default `log_level`, every hourly check writes a line, so a log that stops
-growing means the job isn't running. A failed command's last lines of output are
-indented under its `ERROR` line. Running `drydock` yourself prints the lines and
-adds them to the log too, so the log holds every prune. Once the log passes 1 MiB
-it's moved to `drydock.log.1`, replacing the previous one, so the two never take
-more than about 2 MiB. A failed prune exits non-zero, so `brew services list`
-shows an error until the next hourly check.
+At the default `log_level`, every hourly check logs its start and end, so a log
+that stops growing means the job isn't running. A failed command's last lines of
+output follow its `ERROR` line, each logged with `docker` as the part. `WARN` and
+`ERROR` lines go to standard error and the rest to standard output, and launchd
+writes both to the log. Running `drydock` yourself prints the lines and adds them
+to the log too, so the log holds every prune. Set `LOG_FORMAT=json` to get one
+JSON object per line instead. Once the log passes 1 MiB it's moved to
+`drydock.log.1`, replacing the previous one, so the two never take more than about
+2 MiB. A failed prune exits non-zero, so `brew services list` shows an error until
+the next hourly check.
 
 The time of the last prune is kept in `~/Library/Application Support/drydock/`.
 Delete that folder to make the next check prune.

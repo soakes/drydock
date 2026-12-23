@@ -49,6 +49,13 @@
 - `drydock` runs under `/bin/bash`, which is bash 3.2 on macOS. No associative
   arrays, `mapfile`, `${var,,}` or empty-array expansion under `set -u`.
 - shellcheck clean. The script uses 4-space indents; the release scripts use 2.
+- Every log line goes through `say` (via `info`, `note`, `warn`, `error` and
+  `debug`), which calls `log`, the POSIX sh helper copied unchanged from
+  netspeedy/containers' `genssl/genssl.sh`, 2-space indents and all, so the two
+  diff clean. Change it there and copy it back, never here alone. The helper
+  keeps its state in globals named `log_*` and `component`, which is why the
+  `log_level` setting lives in `verbosity`. Its DEBUG and INFO lines go to
+  stdout, so don't log from a function whose output a caller captures.
 - Every Docker call goes through `run_with_timeout`, and its output goes to
   `$RUN_OUT`, not a pipe. launchd never starts a second copy of a running job,
   so one hung call, or a plugin left holding a pipe, would stop every later run.

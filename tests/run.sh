@@ -19,7 +19,7 @@ setup() {
     STATE="$HOME/Library/Application Support/drydock"
     CALLS="$T/stub/calls"
     : >"$CALLS"
-    unset DOCKER_HOST DOCKER_CONTEXT
+    unset DOCKER_HOST DOCKER_CONTEXT LOG_FORMAT JOURNAL_STREAM
     export PATH="$T/bin:$BASE_PATH"
     set_free_gb 500
 
@@ -45,7 +45,11 @@ case "\$1" in
         ;;
     system)
         if [ -f "\$stub/fail-system" ]; then
-            echo "Error response from daemon: a prune operation is already running"
+            if [ -s "\$stub/fail-system" ]; then
+                cat "\$stub/fail-system"
+            else
+                echo "Error response from daemon: a prune operation is already running"
+            fi
             exit 1
         fi
         printf 'Deleted Containers:\nc0ffee\n\nDeleted Networks:\nbuild_net\n\nDeleted Images:\ndeleted: sha256:0123\n\nDeleted build cache objects:\nab1\ncd2\n\nTotal reclaimed space: 1.5GB\n'
@@ -98,10 +102,12 @@ expect_rc() { [ "$RC" -eq "$1" ] || fail "exit status $RC, wanted $1"; }
 expect_out() { [[ "$OUT" == *"$1"* ]] || fail "output lacks '$1'"; }
 expect_no_docker() { [ ! -s "$CALLS" ] || fail "docker was called"; }
 expect_call() { grep -qxF -- "$1" "$CALLS" || fail "no docker call '$1'"; }
-# A whole log line: time, level, source, event, then the fields given.
+# A whole log line: UTC time, level, component, event, then the fields given.
 expect_line() {
-    printf '%s\n' "$OUT" | grep -Eq "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4} $1 +$2 +$3 +.*$4" ||
-        fail "no '$1 $2 $3' line with '$4'"
+    local fields='( \| |$)'
+    [ -z "${4:-}" ] || fields=" \| .*$4"
+    printf '%s\n' "$OUT" | grep -Eq "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z $1 +$2 +$3$fields" ||
+        fail "no '$1 $2 $3' line with '${4:-}'"
 }
 expect_no_call() { ! grep -qF -- "$1" "$CALLS" || fail "unexpected docker call matching '$1'"; }
 expect_fresh() {
@@ -126,7 +132,8 @@ test_not_due_makes_no_docker_call() {
     run
     expect_rc 0
     expect_no_docker
-    expect_line INFO manual check "result=nothing-due next_prune=[0-9T:+-]+ free_gb=500"
+    expect_line INFO prune "Run started" "trigger=manual version=dev"
+    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=not-due next_prune=[0-9T:-]+Z free_gb=500"
 }
 
 test_log_levels() {
@@ -137,13 +144,61 @@ test_log_levels() {
 
     config "log_level=debug"
     run --force
-    expect_line DEBUG manual prune "endpoint=unix://"
-    expect_line DEBUG manual prune 'msg="running docker system prune --all --force"'
-    expect_line INFO manual prune "system=1.5GB system_removed="
+    expect_line DEBUG docker "Engine found" "endpoint=unix://"
+    expect_line DEBUG prune "Step started" 'command="docker system prune --all --force"'
+    expect_line INFO prune "Run finished" "system=1.5GB system_removed="
 
     config "log_level=loud"
     run
-    expect_out "log_level must be quiet, normal or debug"
+    expect_line WARN config "Setting ignored" "key=log_level value=loud allowed=quiet,normal,debug using=normal"
+}
+
+# The format itself: every line's prefix, INFO and DEBUG on stdout and WARN and
+# ERROR on stderr, each line of a failed command's output with the prefix, the
+# run's first line on the console, and LOG_FORMAT=json. The journal rendering
+# needs /proc, so macOS can't test it.
+test_log_format() {
+    stamp last-prune $((7 * 3600))
+    config "log_level=debug" "docker_disk=$T/missing/Docker.raw"
+    printf 'Error response from daemon: a prune operation is already running\nsee docker system prune --help\n' >"$T/stub/fail-system"
+    local out err line
+    local pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z (DEBUG|INFO |WARN |ERROR) [a-z][a-z0-9 ]{9} [^ ]'
+    local out_levels='^(DEBUG|INFO )$' err_levels='^(WARN |ERROR)$'
+    out="$("$SCRIPT" --force 2>"$T/stderr")"
+    err="$(cat "$T/stderr")"
+    OUT="$out$err"
+    while IFS= read -r line; do
+        [[ "$line" =~ $pattern && "${BASH_REMATCH[1]}" =~ $out_levels ]] || fail "this was logged on stdout: '$line'"
+    done <<<"$out"
+    while IFS= read -r line; do
+        [[ "$line" =~ $pattern && "${BASH_REMATCH[1]}" =~ $err_levels ]] || fail "this was logged on stderr: '$line'"
+    done <<<"$err"
+    [[ "${out%%$'\n'*}" == *" Run started | "* ]] || fail "the first line on stdout isn't the run's start"
+    [[ "$out" == *" DEBUG "* && "$err" == *" WARN "* ]] || fail "the run didn't log at every level"
+    if ! printf '%s\n' "$err" | grep -Eq 'Z ERROR docker +Error response from daemon: a prune' ||
+        ! printf '%s\n' "$err" | grep -Eq 'Z ERROR docker +see docker system prune --help$'; then
+        fail "a failed command's output lines don't each carry the prefix"
+    fi
+
+    out="$(LOG_FORMAT=json "$SCRIPT" --force 2>"$T/stderr")"
+    err="$(cat "$T/stderr")"
+    OUT="$out$err"
+    /usr/bin/python3 - "$out" "$err" <<'EOF' || fail "LOG_FORMAT=json didn't write one JSON object per line"
+import json, re, sys
+
+def records(text, levels):
+    for line in text.splitlines():
+        record = json.loads(line)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", record["time"]), line
+        assert record["level"] in levels and record["component"] and record["msg"], line
+        yield record
+
+out = list(records(sys.argv[1], {"DEBUG", "INFO"}))
+err = list(records(sys.argv[2], {"WARN", "ERROR"}))
+assert out and out[0]["msg"] == "Run started" and out[0]["trigger"] == "manual", out[:1]
+assert any(r["msg"] == "Run finished" and r["result"] == "failed" for r in out), "no Run finished object"
+assert err, "nothing on stderr"
+EOF
 }
 
 test_status_reports_without_docker() {
@@ -162,8 +217,7 @@ test_first_run_prunes() {
     run
     expect_rc 0
     expect_pruned
-    expect_line INFO manual prune 'reason=interval duration=[0-9]+s system=1.5GB system_removed="1 container, 1 network, 2 cache objects" volumes=200MB volumes_removed="1 volume" builders='
-    expect_out "next_prune="
+    expect_line INFO prune "Run finished" 'result=success trigger=manual reason=interval system=1.5GB system_removed="1 container, 1 network, 2 cache objects" volumes=200MB volumes_removed="1 volume" builders=.* next_prune=[0-9T:-]+Z duration=[0-9]+s$'
 }
 
 test_interval_elapsed_prunes() {
@@ -192,8 +246,8 @@ test_low_disk_prunes_then_waits_two_hours() {
     run
     expect_rc 0
     expect_pruned
-    expect_line INFO manual prune "reason=low-disk "
-    expect_line WARN manual prune "free_gb=10 msg="
+    expect_line INFO prune "Run finished" "reason=low-disk "
+    expect_line WARN disk "Still low on space" "free_gb=10 min_free_gb=20"
     expect_fresh last-disk-prune
 
     : >"$CALLS"
@@ -216,7 +270,7 @@ test_docker_disk_trigger() {
     config "docker_disk=\"$image\""
     run
     expect_pruned
-    expect_line INFO manual prune "reason=docker-disk "
+    expect_line INFO prune "Run finished" "reason=docker-disk "
     expect_fresh last-disk-prune
 
     : >"$CALLS"
@@ -231,13 +285,14 @@ test_docker_disk_trigger() {
     echo "unix://$HOME/.colima/default/docker.sock" >"$T/stub/endpoint"
     run
     expect_no_call "prune"
-    [[ "$OUT" != *" WARN "* && "$OUT" != *" prune "* ]] || fail "a leftover Docker.raw caused a prune or warning"
+    [[ "$OUT" != *" WARN "* ]] || fail "a leftover Docker.raw caused a warning"
+    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=not-due"
 
     : >"$CALLS"
     config "docker_disk=$T/missing/Docker.raw"
     run
     expect_no_docker
-    expect_out "doesn't exist"
+    expect_line WARN disk "Disk image not found" "path=$T/missing/Docker.raw check=off"
 }
 
 test_refuses_an_endpoint_off_this_mac() {
@@ -245,13 +300,16 @@ test_refuses_an_endpoint_off_this_mac() {
     echo "ssh://builder@prod.example" >"$T/stub/endpoint"
     run
     expect_rc 0
-    expect_out "not a socket on this Mac; nothing pruned"
+    expect_line WARN docker "Engine not on this Mac" "endpoint=ssh://builder@prod.example"
+    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=remote-engine due=interval"
     expect_no_call "prune"
     expect_no_call "info"
     expect_age_over last-prune $((7 * 3600 - 60))
 
     run --force
     expect_rc 1
+    expect_line ERROR docker "Engine not on this Mac"
+    expect_line INFO prune "Run finished" "result=failed trigger=manual reason=remote-engine due=forced,interval"
 }
 
 test_docker_down_retries_without_stamp() {
@@ -259,12 +317,15 @@ test_docker_down_retries_without_stamp() {
     touch "$T/stub/docker-down"
     run
     expect_rc 0
-    expect_out "Docker isn't running; will retry"
+    expect_line INFO docker "Docker not running"
+    expect_line INFO prune "Run finished" "result=skipped trigger=manual reason=docker-not-running due=interval"
     expect_no_call "prune"
     expect_age_over last-prune $((7 * 3600 - 60))
 
     run --force
     expect_rc 1
+    expect_line ERROR docker "Docker not running"
+    expect_line INFO prune "Run finished" "result=failed"
 }
 
 test_failed_prune_still_stamps() {
@@ -272,7 +333,9 @@ test_failed_prune_still_stamps() {
     touch "$T/stub/fail-system"
     run
     expect_rc 1
-    expect_out "a prune operation is already running"
+    expect_line ERROR prune "Step failed" 'step="system prune" error="exit status 1"'
+    expect_line ERROR docker "Error response from daemon: a prune operation is already running"
+    expect_line INFO prune "Run finished" "result=failed .*system=failed volumes=200MB"
     expect_call "volume prune --all --force"
     expect_fresh last-prune
 }
@@ -304,7 +367,7 @@ EOF
     stamp last-prune $((7 * 3600))
     run
     expect_rc 0
-    expect_line ERROR manual prune 'builder=local-running msg="docker buildx prune failed'
+    expect_line ERROR buildx "Prune failed" 'builder=local-running error="exit status 1"'
     expect_out "builders=local-running:failed"
     expect_fresh last-prune
 }
@@ -333,7 +396,7 @@ test_log_rotates_past_the_limit() {
     # shellcheck disable=SC2094 # the script appends to the file it was handed
     DRYDOCK_LOG="$log" "$SCRIPT" >>"$log" 2>&1
     [ "$(stat -f %z "$log.1")" -eq $((1100 * 1024)) ] || fail "the full log wasn't moved to .1"
-    [ "$(grep -cE " INFO  launchd prune  reason=interval " "$log")" -eq 1 ] ||
+    [ "$(grep -cE " INFO  prune      Run finished \| result=success trigger=launchd reason=interval " "$log")" -eq 1 ] ||
         fail "the launchd run's line isn't in the new log exactly once"
 
     # As the formula installs it, run from a terminal: printed and appended.
@@ -341,8 +404,9 @@ test_log_rotates_past_the_limit() {
     chmod +x "$T/installed"
     grep -qx "LOG_FILE_DEFAULT=\"$log\"" "$T/installed" || fail "the formula's LOG_FILE_DEFAULT pattern no longer matches"
     OUT="$("$T/installed" --force 2>&1)"
-    expect_line INFO manual prune "reason=forced "
-    grep -qE " INFO  manual  prune  reason=forced " "$log" || fail "a manual run wasn't appended to the log"
+    expect_line INFO prune "Run finished" "trigger=manual reason=forced "
+    grep -qE " INFO  prune      Run finished \| result=success trigger=manual reason=forced " "$log" ||
+        fail "a manual run wasn't appended to the log"
     [ "$(stat -f %z "$log.1")" -eq $((1100 * 1024)) ] || fail "a log under the limit was rotated"
 }
 
@@ -381,9 +445,9 @@ test_config_overrides_and_bad_values() {
     config "interval_hours=1h" "min_free_gbs=5" "nonsense"
     run
     expect_no_docker
-    expect_out "interval_hours must be a whole number from 1 to 8760; using 6"
-    expect_out "unknown setting 'min_free_gbs'"
-    expect_out "expected key=value"
+    expect_line WARN config "Setting ignored" "line=1 key=interval_hours value=1h allowed=1-8760 using=6"
+    expect_line WARN config "Unknown setting" "line=2 key=min_free_gbs"
+    expect_line WARN config "Line ignored" 'line=3 error="expected key=value"'
 }
 
 test_watchdog_stops_a_hung_command() {
