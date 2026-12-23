@@ -6,7 +6,7 @@
   every hour through `brew services`. `tests/run.sh` tests it against stub
   `docker` and `df` commands in a throwaway home directory.
 - The launchd job is defined by the formula's `service do` block, which
-  `scripts/release/render-formula.sh` writes. The publish workflow pushes that
+  `scripts/release/render-formula.sh` writes. The publish workflow commits that
   rendered formula to `soakes/homebrew-tap`, and `make formula-check`
   installs the same output, so change the formula there and nowhere else. It
   refuses to run on a Mac that has drydock installed.
@@ -85,6 +85,12 @@
 - Workflows commit and tag as `soakes[bot]`
   (`372383869+soakes[bot]@users.noreply.github.com`), and nobody
   mints the App's token outside these workflows.
+- The formula commit to the tap goes through GitHub's `createCommitOnBranch`
+  (`scripts/release/github-commit.sh`, byte-identical to soakes/zquota's and
+  soakes/ansible-tools' copies), so GitHub signs it. Publish Homebrew Formula
+  takes the script from the workflow's own commit and runs it in its clone of
+  the tap with `GH_REPO` set to it. Never `git push` a commit to `main` or the
+  tap from a workflow.
 - `scripts/release/automated-only.sh` counts a commit as a bot's only when
   GitHub signed it as well as named it: the author email is one it lists,
   GitHub's commits API reports the commit verified, and GitHub's `web-flow`
