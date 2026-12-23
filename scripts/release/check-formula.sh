@@ -54,14 +54,16 @@ brew ruby -e "puts Formula['${formula}'].service.to_plist" > "${plist}"
 plutil -lint "${plist}" >/dev/null
 
 value() { plutil -extract "$1" "$2" -o - "${plist}" 2>/dev/null; }
+# By exit status: macOS 15's plutil prints a missing key's error on stdout.
+has() { plutil -extract "$1" xml1 -o /dev/null "${plist}" >/dev/null 2>&1; }
 [ "$(value StartCalendarInterval json)" = '{"Minute":0}' ] ||
   fail "StartCalendarInterval is $(value StartCalendarInterval json), wanted {\"Minute\":0}"
 [ "$(value RunAtLoad raw)" = "true" ] || fail "RunAtLoad isn't true"
 [ "$(value ProgramArguments.0 raw)" = "${installed}" ] ||
   fail "ProgramArguments[0] is $(value ProgramArguments.0 raw), wanted ${installed}"
 # StartInterval skips firings while the Mac sleeps; the calendar interval doesn't.
-[ -z "$(value StartInterval raw)" ] || fail "StartInterval is set"
-[ -z "$(value KeepAlive raw)" ] || fail "KeepAlive is set"
+! has StartInterval || fail "StartInterval is set"
+! has KeepAlive || fail "KeepAlive is set"
 # The script rotates the file named here, and manual runs append to the path
 # written into the installed script, so both must be the file launchd writes.
 [ "$(value EnvironmentVariables.DRYDOCK_LOG raw)" = "$(value StandardOutPath raw)" ] ||
