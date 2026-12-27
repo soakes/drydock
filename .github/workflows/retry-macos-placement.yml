@@ -1,0 +1,80 @@
+name: Retry macOS Placement
+
+on:
+  workflow_run:
+    workflows:
+      - Build and Validate
+    types:
+      - completed
+
+concurrency:
+  group: retry-macos-placement-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    name: Re-run a macOS Job GitHub Never Placed
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    # A re-run started with GITHUB_TOKEN wouldn't start the workflows that follow Build and Validate,
+    # so the re-run goes through the App, whose key only the release Environment holds.
+    environment:
+      name: release
+      deployment: false
+
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      MAX_ATTEMPTS: 4
+
+    steps:
+      - name: Check every failed job is a macOS job that never got a runner
+        id: placement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {id, name}]')"
+          unplaced=0
+          other=0
+          while IFS=$'\t' read -r id name; do
+            [ -n "${id}" ] || continue
+            messages="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${id}/annotations" --jq '.[].message')"
+            if grep -q 'was not acquired by Runner' <<<"${messages}"; then
+              unplaced=$((unplaced + 1))
+            else
+              echo "${name} failed or was cancelled for another reason; leaving the run alone."
+              other=$((other + 1))
+            fi
+          done < <(jq -r '.[] | [.id, .name] | @tsv' <<<"${jobs}")
+
+          retry=false
+          if [ "${unplaced}" -gt 0 ] && [ "${other}" -eq 0 ]; then
+            if [ "${RUN_ATTEMPT}" -ge "${MAX_ATTEMPTS}" ]; then
+              echo "::error::GitHub couldn't place the macOS job in ${RUN_ATTEMPT} attempts; re-run run ${RUN_ID} by hand once macOS runners are free."
+              exit 1
+            fi
+            retry=true
+            echo "GitHub never placed ${unplaced} job(s) on attempt ${RUN_ATTEMPT}; re-running."
+          fi
+          echo "retry=${retry}" >> "${GITHUB_OUTPUT}"
+
+      - name: Mint the App token
+        id: app-token
+        if: steps.placement.outputs.retry == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liVA7zbAFiS2iLc2
+          private-key: ${{ secrets.SOAKES_AUTOMATION_PRIVATE_KEY }}
+          permission-actions: write
+
+      - name: Re-run the failed jobs
+        if: steps.placement.outputs.retry == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh run rerun "${RUN_ID}" --failed --repo "${GITHUB_REPOSITORY}"
