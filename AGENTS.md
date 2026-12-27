@@ -6,7 +6,7 @@
   every hour through `brew services`. `tests/run.sh` tests it against stub
   `docker` and `df` commands in a throwaway home directory.
 - The launchd job is defined by the formula's `service do` block, which
-  `scripts/release/render-formula.sh` writes. The publish workflow pushes that
+  `scripts/release/render-formula.sh` writes. The publish workflow commits that
   rendered formula to `soakes/homebrew-tap`, and `make formula-check`
   installs the same output, so change the formula there and nowhere else. It
   refuses to run on a Mac that has drydock installed.
@@ -49,6 +49,13 @@
 - `drydock` runs under `/bin/bash`, which is bash 3.2 on macOS. No associative
   arrays, `mapfile`, `${var,,}` or empty-array expansion under `set -u`.
 - shellcheck clean. The script uses 4-space indents; the release scripts use 2.
+- Every log line goes through `say` (via `info`, `note`, `warn`, `error` and
+  `debug`), which calls `log`, the POSIX sh helper copied unchanged from
+  netspeedy/containers' `genssl/genssl.sh`, 2-space indents and all, so the two
+  diff clean. Change it there and copy it back, never here alone. The helper
+  keeps its state in globals named `log_*` and `component`, which is why the
+  `log_level` setting lives in `verbosity`. Its DEBUG and INFO lines go to
+  stdout, so don't log from a function whose output a caller captures.
 - Every Docker call goes through `run_with_timeout`, and its output goes to
   `$RUN_OUT`, not a pipe. launchd never starts a second copy of a running job,
   so one hung call, or a plugin left holding a pipe, would stop every later run.
@@ -67,7 +74,7 @@
   least-privilege and scoped to the jobs that need them. Pull requests validate
   code and packaging without access to release or publish credentials.
 - The release, formula and merge-sweep jobs mint a short-lived token from the
-  soakes-automation GitHub App (client ID `Iv23liVA7zbAFiS2iLc2`) with
+  soakes GitHub App (client ID `Iv23liVA7zbAFiS2iLc2`) with
   `actions/create-github-app-token`, from the App's private key
   `SOAKES_AUTOMATION_PRIVATE_KEY` in the `release` Environment, which admits
   only `main` and `v*` tags. A tag pushed with `GITHUB_TOKEN` wouldn't start the
@@ -75,9 +82,15 @@
   and the steps still call the token `RELEASE_AUTOMATION_TOKEN` or
   `AUTOMATION_AUTOMERGE_TOKEN`. Each job that names the Environment first checks
   the key arrived.
-- Workflows commit and tag as `soakes-automation[bot]`
-  (`372383869+soakes-automation[bot]@users.noreply.github.com`), and nobody
+- Workflows commit and tag as `soakes[bot]`
+  (`372383869+soakes[bot]@users.noreply.github.com`), and nobody
   mints the App's token outside these workflows.
+- The formula commit to the tap goes through GitHub's `createCommitOnBranch`
+  (`scripts/release/github-commit.sh`, byte-identical to soakes/zquota's and
+  soakes/ansible-tools' copies), so GitHub signs it. Publish Homebrew Formula
+  takes the script from the workflow's own commit and runs it in its clone of
+  the tap with `GH_REPO` set to it. Never `git push` a commit to `main` or the
+  tap from a workflow.
 - `scripts/release/automated-only.sh` counts a commit as a bot's only when
   GitHub signed it as well as named it: the author email is one it lists,
   GitHub's commits API reports the commit verified, and GitHub's `web-flow`
@@ -96,7 +109,7 @@
   Dependabot only rebases when its update conflicts, so a pull request whose
   checks failed against an older `main` would never run them again. The merge
   uses GitHub's merge API and the App's token, which makes it a
-  soakes-automation[bot] commit GitHub has signed and starts Build and Validate
+  soakes[bot] commit GitHub has signed and starts Build and Validate
   on the branch, and `[dependabot skip]` in the message keeps Dependabot
   managing it. The merge and refresh jobs run in the `release` Environment,
   where the App's key is.
