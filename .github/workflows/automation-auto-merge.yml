@@ -558,4 +558,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AUTOMATION_AUTOMERGE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
-        run: bash scripts/refresh-stale.sh
+        run: bash scripts/release/refresh-stale.sh
