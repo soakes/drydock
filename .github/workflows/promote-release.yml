@@ -77,7 +77,23 @@ jobs:
             echo "release_sha=${release_sha}"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Mint the soakes-automation token
+      # A promotion started as the candidate is tagged waits for its assets to be built.
+      - name: Wait for the candidate's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE_TAG: ${{ steps.promote.outputs.prerelease_tag }}
+          RELEASE_SHA: ${{ steps.promote.outputs.release_sha }}
+        run: |
+          published="$(gh release view "${PRERELEASE_TAG}" --json isDraft,assets \
+            --jq 'select(.isDraft | not) | .assets | length' 2>/dev/null || true)"
+          if [ "${published:-0}" -gt 0 ]; then
+            echo "${PRERELEASE_TAG}'s assets are published"
+          else
+            bash scripts/release/wait-for-tag-workflow-runs.sh "${PRERELEASE_TAG}" "${RELEASE_SHA}" release-assets.yml
+          fi
+
+      - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
@@ -99,8 +115,8 @@ jobs:
             exit 1
           fi
 
-          git config user.name "soakes-automation[bot]"
-          git config user.email "372383869+soakes-automation[bot]@users.noreply.github.com"
+          git config user.name "soakes[bot]"
+          git config user.email "372383869+soakes[bot]@users.noreply.github.com"
           git tag -a "${{ steps.promote.outputs.stable_tag }}" "${{ steps.promote.outputs.release_sha }}" \
             -m "Promote ${{ steps.promote.outputs.prerelease_tag }} to ${{ steps.promote.outputs.stable_tag }}"
           git push "https://x-access-token:${RELEASE_AUTOMATION_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \

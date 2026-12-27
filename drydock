@@ -19,11 +19,14 @@ interval_hours=6
 min_free_gb=20
 max_docker_disk_percent=80
 docker_disk="$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
-log_level=normal
+# The log_level setting. The log helper below keeps each line's level in log_level.
+verbosity=normal
 
 DOCKER=""
 BUILDERS_SUMMARY="none"
+STEP_SUMMARY=""
 RUN_OUT=""
+RUN_STARTED=0
 docker_disk_set=0
 # brew services sets DRYDOCK_LOG for the scheduled job, so it marks a launchd
 # run; a run from a terminal uses the path the formula wrote in above.
@@ -58,43 +61,115 @@ with every setting commented out at its default.
 EOF
 }
 
-iso() { date -r "$1" '+%Y-%m-%dT%H:%M:%S%z'; }
+iso() { date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ'; }
 
-# A launchd run's output already goes to the log. A run from a terminal prints
-# and appends to the log too, so the log is the record of every check and prune.
-# INFO goes to stdout and the rest to stderr, so a debug line can't end up in a
-# command substitution's result.
-write_line() {
-    if [ "$1" = INFO ]; then printf '%s\n' "$2"; else printf '%s\n' "$2" >&2; fi
+# From here to log() is netspeedy/containers' genssl/genssl.sh helper, unchanged.
+# systemd's journal keeps its own time, so a line written to it starts with its priority instead. The
+# journal is the stream whose device and inode JOURNAL_STREAM gives.
+journal_1='' journal_2=''
+if [ -n "${JOURNAL_STREAM:-}" ]; then
+  [ "$(stat -L -c %d:%i "/proc/$$/fd/1" 2>/dev/null)" != "${JOURNAL_STREAM}" ] || journal_1=1
+  [ "$(stat -L -c %d:%i "/proc/$$/fd/2" 2>/dev/null)" != "${JOURNAL_STREAM}" ] || journal_2=1
+fi
+
+log_format=console log_unknown='' log_block=''
+if [ -n "${LOG_FORMAT:-}" ]; then
+  log_format=$(printf '%s' "${LOG_FORMAT}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  case ${log_format:=console} in
+    console | json) ;;
+    *) log_unknown=${log_format} log_format=console ;;
+  esac
+fi
+
+# A field's value, double-quoted when it holds a space, a quote or an equals sign.
+field() {
+  case $1 in
+    '' | *[[:space:]\"=]*) printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037' ' ' | sed 's/[\\"]/\\&/g')" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# A string as a JSON value.
+json() {
+  printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037' ' ' | sed 's/[\\"]/\\&/g')"
+}
+
+# log LEVEL EVENT [KEY=VALUE...]: the UTC time, level and component on every line, the fields after the
+# event as logfmt, and warnings and errors on stderr. LOG_FORMAT=json writes one JSON object instead.
+# With log_block set, the fields go below the event, as a start-up block.
+log() {
+  if [ -n "${log_unknown}" ]; then
+    log_warned=${log_unknown} log_unknown=''
+    log WARN "Unknown LOG_FORMAT, logging as console" "log_format=${log_warned}"
+  fi
+  log_level=$1 log_event=$2 log_text=$2 log_json='' log_sep=' | ' log_width=0
+  log_fd=1 log_priority=6 log_journal=${journal_1}
+  shift 2
+  case ${log_level} in
+    ERROR) log_fd=2 log_priority=3 log_journal=${journal_2} ;;
+    WARN) log_fd=2 log_priority=4 log_journal=${journal_2} ;;
+    DEBUG) log_priority=7 ;;
+  esac
+  for log_field do
+    log_key=${log_field%%=*}
+    [ "${#log_key}" -le "${log_width}" ] || log_width=${#log_key}
+  done
+  for log_field do
+    log_key=${log_field%%=*} log_value=${log_field#*=}
+    if [ "${log_format}" = json ]; then
+      case ${log_value} in
+        '' | *[!0-9]* | 0?*) log_json="${log_json},\"${log_key}\":$(json "${log_value}")" ;;
+        *) log_json="${log_json},\"${log_key}\":${log_value}" ;;
+      esac
+      continue
+    fi
+    if [ -n "${log_block}" ]; then
+      log_label="$(printf '%s' "${log_key}" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "${log_key#?}" | tr _ ' '):"
+      log_text="${log_text}
+$(printf '  %-*s%s' "$((log_width + 2))" "${log_label}" "${log_value}")"
+      continue
+    fi
+    log_text="${log_text}${log_sep}${log_key}=$(field "${log_value}")"
+    log_sep=' '
+  done
+  log_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  log_prefix=$(printf '%-5s %-10s ' "${log_level}" "${component}")
+  if [ "${log_format}" = json ]; then
+    log_text="{\"time\":\"${log_time}\",\"level\":\"${log_level}\",\"component\":\"${component}\",\"msg\":$(json "${log_event}")${log_json}}"
+    log_prefix=''
+  fi
+  if [ -n "${log_journal}" ]; then
+    log_prefix="<${log_priority}>${log_prefix}"
+  elif [ -n "${log_prefix}" ]; then
+    log_prefix="${log_time} ${log_prefix}"
+  fi
+  printf '%s\n' "${log_text}" | sed -e "s|^|${log_prefix}|" -e 's/ *$//' >&"${log_fd}"
+}
+
+# A launchd run's stdout and stderr are the log already. A run from a terminal
+# prints each line and appends it to the log too, so the log is the record of
+# every check and prune.
+say() {
+    local level="$1"
+    component="$2"
+    shift 2
+    log "$level" "$@"
     if [ "$SOURCE" = manual ] && [ -n "$LOG_FILE" ]; then
-        printf '%s\n' "$2" >>"$LOG_FILE" 2>/dev/null || true
+        { log "$level" "$@" 2>&1; } 2>/dev/null >>"$LOG_FILE" || true
     fi
 }
+# component event [key=value...]
+info() { say INFO "$@"; }
+note() { if [ "$verbosity" != quiet ]; then say INFO "$@"; fi; }
+warn() { say WARN "$@"; }
+error() { say ERROR "$@"; }
+debug() { if [ "$verbosity" = debug ]; then say DEBUG "$@"; fi; }
 
-# time level source event key=value..., with values quoted when they have spaces.
-emit() {
-    local level="$1" event="$2" field key value fields=""
-    shift 2
-    for field in "$@"; do
-        key="${field%%=*}"
-        value="${field#*=}"
-        case "$value" in
-            *[[:space:]\"]*) value="\"${value//\"/\\\"}\"" ;;
-        esac
-        fields="$fields${fields:+ }$key=$value"
-    done
-    write_line "$level" "$(printf '%s %-5s %-7s %-6s %s' "$(iso "$(date +%s)")" "$level" "$SOURCE" "$event" "$fields")"
-}
-info() { emit INFO "$@"; }
-note() { if [ "$log_level" != quiet ]; then emit INFO "$@"; fi; }
-warn() { emit WARN "$@"; }
-error() { emit ERROR "$@"; }
-debug() { if [ "$log_level" = debug ]; then emit DEBUG "$@"; fi; }
-
-# The last lines of a failed command's output, indented under its error.
+# The last lines of a failed command's output, each with the prefix and docker
+# as the component.
 log_output() {
-    local line
-    tail -n 20 "$RUN_OUT" | while IFS= read -r line; do write_line ERROR "    $line"; done
+    [ -s "$RUN_OUT" ] || return 0
+    error docker "$(tail -n 20 "$RUN_OUT")"
 }
 
 when() { date -r "$1" '+%Y-%m-%d %H:%M'; }
@@ -110,11 +185,12 @@ trim() {
 }
 
 set_number() {
-    local name="$1" value="$2" min="$3" max="$4" where="$5"
+    local name="$1" value="$2" min="$3" max="$4" line="$5"
     if [[ "$value" =~ ^[0-9]{1,7}$ ]] && [ "$((10#$value))" -ge "$min" ] && [ "$((10#$value))" -le "$max" ]; then
         printf -v "$name" '%d' "$((10#$value))"
     else
-        warn config "file=$where" "msg=$name must be a whole number from $min to $max; using ${!name}"
+        warn config "Setting ignored" "path=$CONFIG_FILE" "line=$line" "key=$name" "value=$value" \
+            "allowed=$min-$max" "using=${!name}"
     fi
 }
 
@@ -139,24 +215,23 @@ write_default_config() {
 # check) or debug (also each step of a prune).
 # log_level=normal
 EOF
-        warn config "file=$CONFIG_FILE" "msg=couldn't create the config"
+        warn config "Config not created" "path=$CONFIG_FILE"
     fi
 }
 
 # key=value lines; a typo falls back to the default rather than stopping pruning.
 load_config() {
-    local line key value lineno=0 where
+    local line key value lineno=0
     if [ ! -e "$CONFIG_FILE" ]; then
         [ "${1:-}" = read-only ] || write_default_config
         return 0
     fi
     while IFS= read -r line || [ -n "$line" ]; do
         lineno=$((lineno + 1))
-        where="$CONFIG_FILE:$lineno"
         line="$(trim "$line")"
         case "$line" in '' | '#'*) continue ;; esac
         if [[ "$line" != *=* ]]; then
-            warn config "file=$where" "msg=expected key=value; ignored"
+            warn config "Line ignored" "path=$CONFIG_FILE" "line=$lineno" "error=expected key=value"
             continue
         fi
         key="$(trim "${line%%=*}")"
@@ -165,9 +240,9 @@ load_config() {
             \"*\" | \'*\') value="${value:1:${#value}-2}" ;;
         esac
         case "$key" in
-            interval_hours) set_number interval_hours "$value" 1 8760 "$where" ;;
-            min_free_gb) set_number min_free_gb "$value" 0 1000000 "$where" ;;
-            max_docker_disk_percent) set_number max_docker_disk_percent "$value" 0 100 "$where" ;;
+            interval_hours) set_number interval_hours "$value" 1 8760 "$lineno" ;;
+            min_free_gb) set_number min_free_gb "$value" 0 1000000 "$lineno" ;;
+            max_docker_disk_percent) set_number max_docker_disk_percent "$value" 0 100 "$lineno" ;;
             docker_disk)
                 case "$value" in \~/*) value="$HOME/${value#\~/}" ;; esac
                 docker_disk="$value"
@@ -175,11 +250,14 @@ load_config() {
                 ;;
             log_level)
                 case "$value" in
-                    quiet | normal | debug) log_level="$value" ;;
-                    *) warn config "file=$where" "msg=log_level must be quiet, normal or debug; using $log_level" ;;
+                    quiet | normal | debug) verbosity="$value" ;;
+                    *)
+                        warn config "Setting ignored" "path=$CONFIG_FILE" "line=$lineno" "key=log_level" \
+                            "value=$value" "allowed=quiet,normal,debug" "using=$verbosity"
+                        ;;
                 esac
                 ;;
-            *) warn config "file=$where" "msg=unknown setting '$key'; ignored" ;;
+            *) warn config "Unknown setting" "path=$CONFIG_FILE" "line=$lineno" "key=$key" ;;
         esac
     done <"$CONFIG_FILE"
 }
@@ -223,17 +301,34 @@ free_gb() {
     df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { printf "%d\n", $4 / 1048576 }'
 }
 
+# Log field values with their units, or unknown.
+gib() { if [ -n "$1" ]; then printf '%sGiB' "$1"; else printf 'unknown'; fi; }
+pct() { if [ -n "$1" ]; then printf '%s%%' "$1"; else printf 'unknown'; fi; }
+
+# Seconds as a Go-style duration, such as 41s, 5m29s or 20h25m.
+span() {
+    if [ "$1" -ge 3600 ]; then
+        printf '%dh' $(($1 / 3600))
+        [ $(($1 % 3600 / 60)) -eq 0 ] || printf '%dm' $(($1 % 3600 / 60))
+    elif [ "$1" -ge 60 ]; then
+        printf '%dm' $(($1 / 60))
+        [ $(($1 % 60)) -eq 0 ] || printf '%ds' $(($1 % 60))
+    else
+        printf '%ds' "$1"
+    fi
+}
+
 # Docker.raw is sparse: du gives the space it really uses, stat the size it can grow to.
 docker_disk_percent() {
     local size kb
     if [ ! -e "$docker_disk" ]; then
-        [ "$docker_disk_set" -eq 0 ] || warn disk "file=$docker_disk" "msg=docker_disk doesn't exist; its 80% check is off"
+        [ "$docker_disk_set" -eq 0 ] || warn disk "Disk image not found" "path=$docker_disk" "check=off"
         return 1
     fi
     size="$(stat -f %z "$docker_disk" 2>/dev/null)"
     kb="$(du -k "$docker_disk" 2>/dev/null | awk '{ print $1 }')"
     if ! [[ "$size" =~ ^[0-9]+$ && "$kb" =~ ^[0-9]+$ ]] || [ "$size" -eq 0 ]; then
-        warn disk "file=$docker_disk" "msg=couldn't read its size; the 80% check is off"
+        warn disk "Disk image unreadable" "path=$docker_disk" "check=off"
         return 1
     fi
     printf '%d\n' "$((kb * 1024 * 100 / size))"
@@ -268,7 +363,7 @@ run_with_timeout() {
 
 describe_failure() {
     case "$1" in
-        137 | 143) printf 'timed out after %s seconds' "$2" ;;
+        137 | 143) printf 'timed out after %s' "$(span "$2")" ;;
         *) printf 'exit status %s' "$1" ;;
     esac
 }
@@ -325,35 +420,46 @@ is_desktop_endpoint() {
     esac
 }
 
+# Docker reports the space a prune freed in decimal units (1.5GB); the log
+# gives it in binary ones (1.4GiB).
 reclaimed() {
     printf '%s\n' "$1" | awk '
         /^Total reclaimed space:/ || /^Total:/ { value = $NF }
-        END { print (value == "" ? "0B" : value) }'
-}
-
-# What a prune listed as deleted, from Docker's section headings. Images are
-# left out: Docker lists their layers too, so a count would mislead.
-removed() {
-    printf '%s\n' "$1" | awk '
-        /^Deleted Containers:/ { kind = "container"; next }
-        /^Deleted Networks:/ { kind = "network"; next }
-        /^Deleted Volumes:/ { kind = "volume"; next }
-        /^Deleted build cache objects:/ { kind = "cache object"; next }
-        /^[A-Z]/ || /^$/ { kind = ""; next }
-        kind != "" { count[kind]++ }
         END {
-            split("container,network,volume,cache object", kinds, ",")
-            for (i = 1; i <= 4; i++) {
-                n = count[kinds[i]]
-                if (n) out = out (out == "" ? "" : ", ") n " " kinds[i] (n == 1 ? "" : "s")
-            }
-            print out
+            if (value == "") value = "0B"
+            unit = value
+            sub(/^[0-9.]+/, "", unit)
+            split("B kB KB MB GB TB PB", names, " ")
+            split("1 1e3 1e3 1e6 1e9 1e12 1e15", factors, " ")
+            for (i = 1; i <= 7; i++) if (names[i] == unit) bytes = (value + 0) * factors[i]
+            if (bytes == "") { print value; exit }
+            split("B KiB MiB GiB TiB PiB", iec, " ")
+            for (i = 1; bytes >= 1024 && i < 6; i++) bytes /= 1024
+            printf(i == 1 ? "%d%s\n" : "%.1f%s\n", bytes, iec[i])
         }'
 }
 
-# "<reclaimed>|<what was removed>", split by the caller into two fields.
+# How many of each kind a prune listed as deleted, from Docker's section
+# headings, as key=value words for the kinds given. Images are left out: Docker
+# lists their layers too, so a count would mislead.
+removed() {
+    printf '%s\n' "$1" | awk -v kinds="$2" '
+        /^Deleted Containers:/ { kind = "containers"; next }
+        /^Deleted Networks:/ { kind = "networks"; next }
+        /^Deleted Volumes:/ { kind = "volumes"; next }
+        /^Deleted build cache objects:/ { kind = "cache_objects"; next }
+        /^[A-Z]/ || /^$/ { kind = ""; next }
+        kind != "" { count[kind]++ }
+        END {
+            n = split(kinds, wanted, " ")
+            for (i = 1; i <= n; i++) printf "%s%s=%d", (i > 1 ? " " : ""), wanted[i], count[wanted[i]]
+            print ""
+        }'
+}
+
+# "<reclaimed>|<counts>", split by the caller.
 prune_summary() {
-    printf '%s|%s' "$(reclaimed "$1")" "$(removed "$1")"
+    printf '%s|%s' "$(reclaimed "$1")" "$(removed "$1" "$2")"
 }
 
 is_local_endpoint() {
@@ -372,12 +478,12 @@ is_local_endpoint() {
 prune_builders() {
     local jq list candidates name endpoints endpoint is_local summary=""
     if ! jq="$(command -v jq 2>/dev/null)"; then
-        warn prune "msg=jq not found; buildx builders other than the default weren't pruned"
+        warn buildx "Builders skipped" "error=jq not found"
         BUILDERS_SUMMARY="skipped"
         return 0
     fi
     if ! run_with_timeout 60 "$DOCKER" buildx ls --format json; then
-        warn prune "msg=couldn't list buildx builders; they weren't pruned"
+        warn buildx "Builders skipped" "error=couldn't list buildx builders"
         BUILDERS_SUMMARY="skipped"
         return 0
     fi
@@ -385,7 +491,7 @@ prune_builders() {
     if ! candidates="$(printf '%s\n' "$list" | "$jq" -r '
         select(.Driver == "docker-container" and (.Nodes | length) > 0 and all(.Nodes[]; .Status == "running"))
         | [.Name, (.Nodes | map(.Endpoint) | join(" "))] | @tsv' 2>/dev/null)"; then
-        warn prune "msg=couldn't read docker buildx ls output; builders weren't pruned"
+        warn buildx "Builders skipped" "error=couldn't read docker buildx ls output"
         BUILDERS_SUMMARY="skipped"
         return 0
     fi
@@ -396,14 +502,14 @@ prune_builders() {
             is_local_endpoint "$endpoint" || is_local=0
         done
         if [ "$is_local" -eq 0 ]; then
-            debug prune "builder=$name" "msg=has a node off this Mac; not pruned"
+            debug buildx "Builder skipped" "builder=$name" "reason=node-off-this-mac"
             continue
         fi
-        debug prune "builder=$name" "msg=running docker buildx prune --all --force --builder $name"
+        debug buildx "Prune started" "builder=$name" "command=docker buildx prune --all --force --builder $name"
         if run_with_timeout 1800 "$DOCKER" buildx prune --all --force --builder "$name"; then
             summary="$summary${summary:+,}$name:$(reclaimed "$(cat "$RUN_OUT")")"
         else
-            error prune "builder=$name" "msg=docker buildx prune failed ($(describe_failure $? 1800))"
+            error buildx "Prune failed" "builder=$name" "error=$(describe_failure $? 1800)"
             log_output
             summary="$summary${summary:+,}$name:failed"
         fi
@@ -413,18 +519,19 @@ EOF
     BUILDERS_SUMMARY="${summary:-none}"
 }
 
+# Leaves its prune_summary, or "failed|", in STEP_SUMMARY.
 prune_step() {
-    local label="$1" rc=0
-    shift
-    debug prune "msg=running docker $*"
+    local label="$1" kinds="$2" rc=0
+    shift 2
+    debug prune "Step started" "step=$label" "command=docker $*"
     run_with_timeout 1800 "$DOCKER" "$@" || rc=$?
     if [ "$rc" -eq 0 ]; then
-        prune_summary "$(cat "$RUN_OUT")"
+        STEP_SUMMARY="$(prune_summary "$(cat "$RUN_OUT")" "$kinds")"
         return 0
     fi
-    error prune "step=$label" "msg=$(describe_failure "$rc" 1800)"
+    error prune "Step failed" "step=$label" "error=$(describe_failure "$rc" 1800)"
     log_output
-    printf 'failed|\n'
+    STEP_SUMMARY="failed|"
     return 1
 }
 
@@ -460,14 +567,34 @@ service_state() {
         "$(printf '%s\n' "$info" | awk -F' = ' '$1 ~ /last exit code/ { print $2; exit }')"
 }
 
-# One line when the running version changes, so an upgrade shows in the log.
-note_version() {
+# The version the last run had, when this one's differs, so an upgrade shows in the log.
+previous_version() {
     local previous
     [ "$VERSION" != dev ] || return 0
     previous="$(cat "$STATE_DIR/version" 2>/dev/null)"
     [ "$previous" != "$VERSION" ] || return 0
-    note start "version=$VERSION" ${previous:+"previous=$previous"}
     mkdir -p "$STATE_DIR" && printf '%s\n' "$VERSION" >"$STATE_DIR/version"
+    printf '%s\n' "$previous"
+}
+
+# The run's one summary line, logged with info or, for a run with nothing due, note.
+run_finished() {
+    local how="$1" result="$2"
+    shift 2
+    "$how" prune "Run finished" "result=$result" "trigger=$SOURCE" "$@" "duration=$(span $(($(date +%s) - RUN_STARTED)))"
+}
+
+# A due prune that can't go ahead. A scheduled run logs why at the level given and
+# leaves it due for the next check; a forced one logs it as an error and fails.
+cant_prune() {
+    local force="$1" due="$2" level="$3" reason="$4" result=skipped
+    shift 4
+    if [ "$force" -eq 1 ]; then
+        level=error
+        result=failed
+    fi
+    "$level" "$@"
+    run_finished info "$result" "reason=$reason" "due=$due"
 }
 
 status() {
@@ -499,7 +626,7 @@ status() {
     printf 'config:      %s%s\n' "$(tilde "$CONFIG_FILE")" "$([ -e "$CONFIG_FILE" ] || printf ' (not created yet)')"
     if [ -n "$LOG_FILE" ]; then
         printf 'log:         %s (%s, log_level %s)\n' "$(tilde "$LOG_FILE")" \
-            "$([ -f "$LOG_FILE" ] && printf '%s bytes' "$(stat -f %z "$LOG_FILE")" || printf 'empty')" "$log_level"
+            "$([ -f "$LOG_FILE" ] && printf '%s bytes' "$(stat -f %z "$LOG_FILE")" || printf 'empty')" "$verbosity"
         if [ -s "$LOG_FILE" ]; then
             printf 'last entry:  %s\n' "$(tail -n 1 "$LOG_FILE")"
         fi
@@ -536,9 +663,12 @@ main() {
         return 2
     fi
 
+    RUN_STARTED="$(date +%s)"
     rotate_log
     load_config
-    note_version
+    local previous
+    previous="$(previous_version)"
+    note prune "Run started" "trigger=$SOURCE" "version=$VERSION" ${previous:+"previous_version=$previous"}
 
     local now last last_disk free percent reasons="" disk_reasons="" low_disk=0 full_image=0
     now="$(date +%s)"
@@ -566,19 +696,21 @@ main() {
     fi
     reasons="$reasons${reasons:+${disk_reasons:+,}}$disk_reasons"
     if [ -z "$reasons" ] && [ "$full_image" -eq 0 ]; then
-        note check "result=nothing-due" "next_prune=$(next_field "$last")" "free_gb=${free:-?}" ${percent:+"docker_raw=$percent%"}
+        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free=$(gib "$free")" \
+            ${percent:+"docker_raw=$percent%"}
         return 0
     fi
 
     if ! DOCKER="$(find_docker)"; then
-        warn skip "reason=${reasons:-docker-disk}" "msg=docker isn't installed; nothing pruned"
+        cant_prune "$force" "${reasons:-docker-disk}" warn no-docker docker "Docker not found"
         return "$force"
     fi
     PATH="${DOCKER%/*}:$PATH"
     export PATH
-    debug prune "reason=${reasons:-docker-disk}" "docker=$DOCKER"
+    debug docker "Docker found" "path=$DOCKER"
     RUN_OUT="$(mktemp "${TMPDIR:-/tmp}/drydock.XXXXXX")" || {
-        error skip "msg=couldn't create a temporary file; nothing pruned"
+        error prune "Temporary file not created" "path=${TMPDIR:-/tmp}"
+        run_finished info failed "due=${reasons:-docker-disk}"
         return 1
     }
     trap '/bin/rm -f "$RUN_OUT"' EXIT
@@ -586,11 +718,12 @@ main() {
 
     local endpoint
     endpoint="$(docker_endpoint)" || endpoint=""
-    debug prune "endpoint=${endpoint:-unknown}"
+    debug docker "Engine found" "endpoint=${endpoint:-unknown}"
     case "$endpoint" in
         unix://*) ;;
         *)
-            warn skip "reason=${reasons:-docker-disk}" "endpoint=${endpoint:-unknown}" "msg=not a socket on this Mac; nothing pruned"
+            cant_prune "$force" "${reasons:-docker-disk}" warn remote-engine docker "Engine not on this Mac" \
+                "endpoint=${endpoint:-unknown}"
             return "$force"
             ;;
     esac
@@ -600,50 +733,49 @@ main() {
             disk_reasons="$disk_reasons${disk_reasons:+,}docker-disk"
             reasons="$reasons${reasons:+,}docker-disk"
         else
-            debug check "docker_raw=$percent%" "msg=the engine isn't Docker Desktop's; Docker.raw ignored"
+            debug disk "Disk image ignored" "docker_raw=$percent%" "reason=not-docker-desktop"
             full_image=0
         fi
     fi
     if [ -z "$reasons" ]; then
-        note check "result=nothing-due" "next_prune=$(next_field "$last")" "free_gb=${free:-?}"
+        run_finished note skipped "reason=not-due" "next_prune=$(next_field "$last")" "free=$(gib "$free")"
         return 0
     fi
 
     if ! run_with_timeout 30 "$DOCKER" info; then
-        if [ "$force" -eq 1 ]; then
-            info skip "reason=forced" "msg=Docker isn't running; nothing pruned"
-            return 1
-        fi
-        info skip "reason=$reasons" "msg=Docker isn't running; will retry next hour"
-        return 0
+        cant_prune "$force" "$reasons" info docker-not-running docker "Docker not running"
+        return "$force"
     fi
 
-    local rc=0 system volumes free_after percent_after started
-    started="$(date +%s)"
-    system="$(prune_step "system prune" system prune --all --force)" || rc=1
-    volumes="$(prune_step "volume prune" volume prune --all --force)" || rc=1
+    local rc=0 system volumes free_after percent_after result=success
+    prune_step "system prune" "containers networks cache_objects" system prune --all --force || rc=1
+    system="$STEP_SUMMARY"
+    prune_step "volume prune" volumes volume prune --all --force || rc=1
+    volumes="$STEP_SUMMARY"
     prune_builders
 
-    write_stamp last-prune "$now" || warn prune "file=$STATE_DIR/last-prune" "msg=couldn't write the stamp"
+    write_stamp last-prune "$now" || warn prune "Stamp not written" "path=$STATE_DIR/last-prune"
     if [ -n "$disk_reasons" ]; then
-        write_stamp last-disk-prune "$now" || warn prune "file=$STATE_DIR/last-disk-prune" "msg=couldn't write the stamp"
+        write_stamp last-disk-prune "$now" || warn prune "Stamp not written" "path=$STATE_DIR/last-disk-prune"
     fi
 
     free_after="$(free_gb)"
     percent_after="$(docker_disk_percent)" || percent_after=""
-    local system_removed="${system#*|}" volumes_removed="${volumes#*|}"
-    info prune "reason=$reasons" "duration=$(($(date +%s) - started))s" \
-        "system=${system%%|*}" ${system_removed:+"system_removed=$system_removed"} \
-        "volumes=${volumes%%|*}" ${volumes_removed:+"volumes_removed=$volumes_removed"} \
-        "builders=$BUILDERS_SUMMARY" "free_gb=${free:-?}->${free_after:-?}" \
-        ${percent:+"docker_raw=$percent%->${percent_after:-?}%"} "next_prune=$(next_field "$now")"
-
     if [ "$low_disk" -eq 1 ] && [ -n "$free_after" ] && [ "$free_after" -lt "$min_free_gb" ]; then
-        warn prune "free_gb=$free_after" "msg=still under $min_free_gb GB free; if it stays there, something other than Docker is filling the disk"
+        warn disk "Still low on space" "free=$(gib "$free_after")" "min_free=$(gib "$min_free_gb")"
     fi
     if [ "$full_image" -eq 1 ] && [ -n "$percent_after" ] && [ "$percent_after" -gt "$max_docker_disk_percent" ]; then
-        warn prune "docker_raw=$percent_after%" "msg=Docker.raw is still over $max_docker_disk_percent%; Docker Desktop can take a while to hand freed space back"
+        warn disk "Disk image still full" "docker_raw=$percent_after%" "max_docker_raw=$max_docker_disk_percent%"
     fi
+    [ "$rc" -eq 0 ] || result=failed
+    local system_counts="${system#*|}" volume_counts="${volumes#*|}"
+    # The counts are key=value words, one field each.
+    # shellcheck disable=SC2086
+    run_finished info "$result" "reason=$reasons" \
+        "system_reclaimed=${system%%|*}" "volume_reclaimed=${volumes%%|*}" $system_counts $volume_counts \
+        "builders=$BUILDERS_SUMMARY" "free_before=$(gib "$free")" "free=$(gib "$free_after")" \
+        ${percent:+"docker_raw_before=$percent%"} ${percent:+"docker_raw=$(pct "$percent_after")"} \
+        "next_prune=$(next_field "$now")"
     return "$rc"
 }
 
