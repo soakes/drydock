@@ -34,7 +34,7 @@ fi
   printf '## Installation\n\n'
   printf '```bash\n'
   printf 'brew install soakes/tap/drydock\n'
-  printf 'brew services start drydock\n'
+  printf 'brew services start soakes/tap/drydock\n'
   printf '```\n\n'
 
   printf '## Published Artifacts\n\n'

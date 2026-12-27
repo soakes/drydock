@@ -35,7 +35,7 @@ class Drydock < Formula
   def caveats
     <<~EOS
       Start the hourly check, which also runs at login and after sleep:
-        brew services start drydock
+        brew services start soakes/tap/drydock
 
       A prune removes every stopped container, unused network, image no
       container uses, unused volume (named ones too) and all build cache.
